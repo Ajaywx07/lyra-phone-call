@@ -153,6 +153,7 @@ fun SettingsScreen(
     val keypadToneEnabled by viewModel.keypadToneEnabled.collectAsStateWithLifecycle()
     val keypadVoiceAnnouncementEnabled by viewModel.keypadVoiceAnnouncementEnabled.collectAsStateWithLifecycle()
     val isVoiceChangerEnabled by viewModel.isVoiceChangerEnabled.collectAsStateWithLifecycle()
+    val hideSavedContactNumbers by viewModel.hideSavedContactNumbers.collectAsStateWithLifecycle()
     val autoReplyMasterEnabled by viewModel.autoReplyMasterEnabled.collectAsStateWithLifecycle()
     val activeAutoReplyMode by viewModel.activeAutoReplyMode.collectAsStateWithLifecycle()
     val accessibilityServiceConnected by viewModel.accessibilityServiceConnected.collectAsStateWithLifecycle()
@@ -638,7 +639,11 @@ fun SettingsScreen(
                 ExpandableSettingsModule(
                     moduleKey = "assistant_privacy",
                     title = "Assistant Behavior & Local Privacy",
-                    summary = "Lyra ${if (isLyraEnabled) "On" else "Off"} • ${if (isLocalOnly) "Local-Only Mode" else "Standard Sync"}",
+                    summary = buildString {
+                        append("Lyra ${if (isLyraEnabled) "On" else "Off"} • ")
+                        append(if (isLocalOnly) "Local-Only Mode" else "Standard Sync")
+                        if (hideSavedContactNumbers) append(" • Numbers Hidden")
+                    },
                     icon = Icons.Default.PhoneInTalk,
                     expanded = assistantPrivacyExpanded,
                     onToggleExpand = { assistantPrivacyExpanded = !assistantPrivacyExpanded },
@@ -719,6 +724,16 @@ fun SettingsScreen(
                         checked = isLocalOnly,
                         onCheckedChange = { viewModel.setLocalOnlyMode(it) },
                         accentColor = colors.priorityColor
+                    )
+                    CapsuleGroupDivider()
+                    CapsuleToggle(
+                        title = stringResource(R.string.settings_hide_saved_numbers_title),
+                        subtitle = stringResource(R.string.settings_hide_saved_numbers_subtitle),
+                        icon = Icons.Default.Lock,
+                        checked = hideSavedContactNumbers,
+                        onCheckedChange = { viewModel.setHideSavedContactNumbers(it) },
+                        accentColor = colors.primary,
+                        testTag = "toggle_hide_saved_numbers"
                     )
                 }
             }

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.CallerInfo
+import com.example.domain.model.visiblePhoneNumberOrNull
 import com.example.ui.components.GlassCard
 import com.example.ui.components.LyraTopBar
 import com.example.ui.components.SectionHeader
@@ -71,17 +72,16 @@ fun CallSummaryScreen(
     val availableSims by viewModel.availableSims.collectAsStateWithLifecycle()
     val preferredSim by viewModel.preferredSim.collectAsStateWithLifecycle()
     val fixDefaultSim by viewModel.fixDefaultSim.collectAsStateWithLifecycle()
+    val hideSavedContactNumbers by viewModel.hideSavedContactNumbers.collectAsStateWithLifecycle()
     var pendingSimCallNumber by remember { mutableStateOf<String?>(null) }
 
-    val defaultCaller = CallerInfo(
-        phoneNumber = "+91 98765 43210",
-        formattedNumber = "+91 98765 43210",
-        displayName = "Ajay",
-        isKnown = true,
-        isPriority = true,
-        isOwner = true
+    val activeCaller = caller ?: CallerInfo(
+        phoneNumber = "",
+        formattedNumber = "",
+        displayName = "Unknown Caller",
+        isKnown = false
     )
-    val activeCaller = caller ?: defaultCaller
+    val visibleNumber = activeCaller.visiblePhoneNumberOrNull(hideSavedContactNumbers)
 
     val minutes = durationSeconds / 60
     val seconds = durationSeconds % 60
@@ -143,12 +143,14 @@ fun CallSummaryScreen(
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = activeCaller.formattedNumber,
-                                color = colors.primaryGlow,
-                                fontSize = 13.sp
-                            )
+                            if (!visibleNumber.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = visibleNumber,
+                                    color = colors.primaryGlow,
+                                    fontSize = 13.sp
+                                )
+                            }
                         }
 
                         Surface(

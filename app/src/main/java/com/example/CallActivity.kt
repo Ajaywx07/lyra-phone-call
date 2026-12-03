@@ -97,16 +97,38 @@ class CallActivity : ComponentActivity() {
             }
 
             val animationsEnabled = rememberAnimationsEnabled()
+            val normalizedStage = when (liveCallState) {
+                CallStateEnum.DIALING, CallStateEnum.ACTIVE -> CallStateEnum.ACTIVE
+                else -> liveCallState
+            }
+            var lastRenderedStage by remember {
+                mutableStateOf(
+                    normalizedStage.takeIf {
+                        it == CallStateEnum.RINGING ||
+                            it == CallStateEnum.ACTIVE ||
+                            it == CallStateEnum.VOICEMAIL
+                    }
+                )
+            }
+            LaunchedEffect(normalizedStage) {
+                if (normalizedStage == CallStateEnum.RINGING ||
+                    normalizedStage == CallStateEnum.ACTIVE ||
+                    normalizedStage == CallStateEnum.VOICEMAIL
+                ) {
+                    lastRenderedStage = normalizedStage
+                }
+            }
+            val displayStage = when (normalizedStage) {
+                CallStateEnum.DISCONNECTED, CallStateEnum.IDLE -> lastRenderedStage ?: normalizedStage
+                else -> normalizedStage
+            }
             MyApplicationTheme(appThemeStyle = appTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = LyraTheme.colors.background
                 ) {
                     AnimatedContent(
-                        targetState = when (liveCallState) {
-                            CallStateEnum.DIALING, CallStateEnum.ACTIVE -> CallStateEnum.ACTIVE
-                            else -> liveCallState
-                        },
+                        targetState = displayStage,
                         transitionSpec = {
                             fadeIn(LyraMotion.calmTween(160, animationsEnabled)) togetherWith
                                 fadeOut(LyraMotion.calmTween(120, animationsEnabled))
@@ -204,8 +226,9 @@ class CallActivity : ComponentActivity() {
             }
             NotificationHelper.ACTION_RETURN_TO_CALL,
             "ACTION_OUTGOING_CALL",
+            "ACTION_CALL_WAITING",
             "ACTION_VOICEMAIL" -> {
-                // Outgoing, resumed, or picked-up call displays inside CallActivity above lock screen without dismissing keyguard.
+                // Outgoing, resumed, waiting, or picked-up call displays inside CallActivity above lock screen without dismissing keyguard.
                 CallStateManager.setFullScreenIncomingUiVisible(false)
                 CallStateManager.setUserMinimizedCallUi(false)
             }

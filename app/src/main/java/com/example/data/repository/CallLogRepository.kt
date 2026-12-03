@@ -36,7 +36,8 @@ class CallLogRepository(
             simLabel = "SIM 1",
             isPriority = true,
             isOwner = true,
-            isDemoData = true
+            isDemoData = true,
+            isKnownContact = true
         ),
         CallHistoryItemData(
             id = "demo_call_2",
@@ -50,7 +51,8 @@ class CallLogRepository(
             simLabel = "SIM 2",
             isPriority = true,
             isOwner = false,
-            isDemoData = true
+            isDemoData = true,
+            isKnownContact = true
         ),
         CallHistoryItemData(
             id = "demo_call_3",
@@ -64,7 +66,8 @@ class CallLogRepository(
             simLabel = "SIM 1",
             isPriority = false,
             isOwner = false,
-            isDemoData = true
+            isDemoData = true,
+            isKnownContact = false
         ),
         CallHistoryItemData(
             id = "demo_call_4",
@@ -78,7 +81,8 @@ class CallLogRepository(
             simLabel = "SIM 2",
             isPriority = true,
             isOwner = false,
-            isDemoData = true
+            isDemoData = true,
+            isKnownContact = true
         ),
         CallHistoryItemData(
             id = "demo_call_5",
@@ -92,7 +96,8 @@ class CallLogRepository(
             simLabel = "SIM 1",
             isPriority = false,
             isOwner = false,
-            isDemoData = true
+            isDemoData = true,
+            isKnownContact = false
         )
     )
 
@@ -175,6 +180,13 @@ class CallLogRepository(
                     )
 
                     val matchedContact = contactsByCore[coreNumber]
+                    val hasCachedContactName = !cachedName.isNullOrBlank() &&
+                        !cachedName.equals("Unknown Caller", ignoreCase = true) &&
+                        !cachedName.equals("Unknown", ignoreCase = true) &&
+                        PhoneNumberUtils.extractCoreDigits(cachedName).let { cachedCore ->
+                            cachedCore.isEmpty() || cachedCore != coreNumber
+                        }
+                    val isKnownEntry = matchedContact != null || hasCachedContactName
                     val resolvedName = matchedContact?.name
                         ?: cachedName
                         ?: if (rawNumber.isNotBlank()) PhoneNumberUtils.formatDisplay(rawNumber) else "Unknown Caller"
@@ -193,7 +205,8 @@ class CallLogRepository(
                             simLabel = simLabel,
                             isPriority = matchedContact?.isPriority ?: false,
                             isOwner = matchedContact?.isOwner ?: false,
-                            isDemoData = false
+                            isDemoData = false,
+                            isKnownContact = isKnownEntry
                         )
                     )
                 }

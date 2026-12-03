@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -46,6 +47,7 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val trackedCalls = CopyOnWriteArrayList<Call>()
+    private val resolvedCallersByCallId = ConcurrentHashMap<Int, CallerInfo>()
 
     @Volatile
     private var activeTelecomCall: Call? = null
@@ -58,6 +60,8 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
 
     @Volatile
     private var lastTelecomMutedState: Boolean = false
+
+    private fun callKey(call: Call): Int = System.identityHashCode(call)
 
     private fun readCallState(call: Call): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -132,14 +136,14 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
         val handle = call.details?.handle?.schemeSpecificPart ?: ""
         val formattedHandle = PhoneNumberUtils.formatDisplay(handle)
         val telecomName = extractTelecomDisplayName(call)
-        val fallbackTitle = if (isIncoming) "Incoming Call" else "Outgoing Call"
+        val fallbackTitle = if (isIncoming) "Unknown Caller" else "Outgoing Call"
         return CallerInfo(
             phoneNumber = handle,
             formattedNumber = formattedHandle,
             displayName = telecomName ?: formattedHandle.ifBlank { fallbackTitle },
             photoUri = null,
             isKnown = telecomName != null,
-            contactLabel = if (telecomName != null) "Saved Contact" else fallbackTitle
+            contactLabel = if (telecomName != null) "Saved Contact" else if (isIncoming) "Unknown Caller" else "Dialing"
         )
     }
 
@@ -151,9 +155,13 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
             val prefs = LyraPreferences(applicationContext)
             val repo = ContactsRepository(applicationContext, db.priorityContactDao(), prefs)
             val resolvedCaller = repo.resolveCaller(handle)
-            if (CallStateManager.callState.value in expectedStates) {
+            resolvedCallersByCallId[callKey(call)] = resolvedCaller
+            if (call == resolvePrimaryCall() && CallStateManager.callState.value in expectedStates) {
                 CallStateManager.updateCurrentCaller(resolvedCaller, simLabel = accountLabel)
+            } else if (readCallState(call) == Call.STATE_RINGING && liveCallsSnapshot().size > 1) {
+                CallStateManager.updateWaitingCaller(resolvedCaller, simLabel = accountLabel)
             }
+            refreshMultiCallState()
         }
     }
 
@@ -164,7 +172,10 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
     ) {
         activeTelecomCall = call
         val accountLabel = resolveAccountLabel(call)
-        val preliminaryCaller = buildPreliminaryCaller(call, isIncoming = false)
+        val preliminaryCaller = resolvedCallersByCallId[callKey(call)]
+            ?: buildPreliminaryCaller(call, isIncoming = false).also {
+                resolvedCallersByCallId[callKey(call)] = it
+            }
         val currentUiState = CallStateManager.callState.value
 
         if (currentUiState == CallStateEnum.IDLE ||
@@ -269,12 +280,22 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
         activeTelecomCall = null
         currentCallEndpoint = null
         availableCallEndpoints = emptyList()
+        resolvedCallersByCallId.clear()
     }
 
     private fun refreshMultiCallState() {
         val snapshot = liveCallsSnapshot()
+        val waitingCalls = snapshot.filter { readCallState(it) == Call.STATE_RINGING }
+        if (waitingCalls.isEmpty() || snapshot.size <= 1) {
+            CallStateManager.clearWaitingCall()
+        }
+        val activeOrHeldSnapshot = if (snapshot.size > 1 && waitingCalls.isNotEmpty()) {
+            snapshot.filter { readCallState(it) != Call.STATE_RINGING }
+        } else {
+            snapshot
+        }
         val allParticipantCalls = mutableListOf<Call>()
-        snapshot.forEach { call ->
+        activeOrHeldSnapshot.forEach { call ->
             val children = runCatching { call.children }.getOrNull()
             if (!children.isNullOrEmpty()) {
                 allParticipantCalls.addAll(children)
@@ -293,8 +314,12 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
                 Call.STATE_DIALING -> "Dialing"
                 else -> "Connected"
             }
-            val num = call.details?.handle?.schemeSpecificPart.orEmpty()
-            val name = extractTelecomDisplayName(call) ?: num.ifBlank { "Caller" }
+            val cachedCaller = resolvedCallersByCallId[callKey(call)]
+            val num = cachedCaller?.phoneNumber?.takeIf { it.isNotBlank() }
+                ?: call.details?.handle?.schemeSpecificPart.orEmpty()
+            val name = cachedCaller?.displayName?.takeIf { it.isNotBlank() }
+                ?: extractTelecomDisplayName(call)
+                ?: PhoneNumberUtils.formatDisplay(num).ifBlank { "Unknown Caller" }
             CallParticipant(
                 id = call.hashCode().toString(),
                 name = name,
@@ -306,10 +331,10 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
 
         CallStateManager.updateConferenceParticipants(participantList)
 
-        val activeCalls = snapshot.filter { readCallState(it) == Call.STATE_ACTIVE }
-        val holdingCalls = snapshot.filter { readCallState(it) == Call.STATE_HOLDING }
-        val hasConferenceChildren = snapshot.any { runCatching { it.children.isNotEmpty() }.getOrDefault(false) }
-        val hasConferenceable = snapshot.any { runCatching { it.conferenceableCalls.isNotEmpty() }.getOrDefault(false) }
+        val activeCalls = activeOrHeldSnapshot.filter { readCallState(it) == Call.STATE_ACTIVE }
+        val holdingCalls = activeOrHeldSnapshot.filter { readCallState(it) == Call.STATE_HOLDING }
+        val hasConferenceChildren = activeOrHeldSnapshot.any { runCatching { it.children.isNotEmpty() }.getOrDefault(false) }
+        val hasConferenceable = activeOrHeldSnapshot.any { runCatching { it.conferenceableCalls.isNotEmpty() }.getOrDefault(false) }
         val canMerge = !hasConferenceChildren &&
             ((activeCalls.isNotEmpty() && holdingCalls.isNotEmpty()) || hasConferenceable)
 
@@ -323,6 +348,8 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
     }
 
     private fun handleSingleCallDisconnected(call: Call?) {
+        val disconnectedCachedCaller = call?.let { resolvedCallersByCallId.remove(callKey(it)) }
+        val wasWaitingRingingCall = call != null && readCallState(call) == Call.STATE_RINGING
         if (call != null) {
             runCatching { call.unregisterCallback(callCallback) }
             trackedCalls.remove(call)
@@ -331,16 +358,37 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
         if (remainingCalls.isEmpty()) {
             handleCallDisconnectedOrRemoved(call)
         } else {
+            val hasAnotherRinging = remainingCalls.any { readCallState(it) == Call.STATE_RINGING }
+            if (wasWaitingRingingCall || !hasAnotherRinging) {
+                if (wasWaitingRingingCall) {
+                    val waitingSnap = CallStateManager.waitingCaller.value ?: disconnectedCachedCaller
+                    val waitingSim = CallStateManager.waitingCallSimLabel.value
+                    recordMissedCallIfUnanswered(
+                        disconnectedCall = call,
+                        prevState = CallStateEnum.RINGING,
+                        prevCaller = waitingSnap,
+                        prevSimLabel = waitingSim,
+                        wasOutgoing = false
+                    )
+                }
+                CallStateManager.clearWaitingCall()
+            }
             val primary = resolvePrimaryCall()
             activeTelecomCall = primary
             refreshMultiCallState()
             if (primary != null) {
+                val primaryCaller = resolvedCallersByCallId[callKey(primary)]
+                    ?: buildPreliminaryCaller(primary, isIncoming = false)
+                CallStateManager.updateCurrentCaller(primaryCaller, simLabel = resolveAccountLabel(primary))
                 when (readCallState(primary)) {
                     Call.STATE_ACTIVE -> CallStateManager.onCallAnswered()
                     Call.STATE_HOLDING -> CallStateManager.setHoldState(true)
                 }
             }
-            CallStateManager.setCallStatusBanner("Returned to remaining call")
+            if (!wasWaitingRingingCall) {
+                CallStateManager.setCallStatusBanner("Returned to remaining call")
+            }
+            startCallForegroundService()
         }
     }
 
@@ -370,27 +418,42 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
                     activeTelecomCall = call ?: resolvePrimaryCall() ?: telecomCall
                     val uiState = CallStateManager.callState.value
                     val wasRingingOrDialing = uiState == CallStateEnum.RINGING || uiState == CallStateEnum.DIALING
+                    val wasWaitingBeingAnswered = CallStateManager.waitingCaller.value != null &&
+                        liveCallsSnapshot().none { readCallState(it) == Call.STATE_RINGING }
                     if ((uiState == CallStateEnum.IDLE || uiState == CallStateEnum.DISCONNECTED) &&
                         telecomCall != null
                     ) {
                         handleOutgoingOrConnectedTransition(telecomCall, isAlreadyActive = true)
                     } else {
                         CallStateManager.onCallAnswered()
-                        if (CallStateManager.currentCaller.value == null && telecomCall != null) {
-                            CallStateManager.updateCurrentCaller(
-                                buildPreliminaryCaller(telecomCall, isIncoming = false),
-                                simLabel = resolveAccountLabel(telecomCall)
-                            )
-                            resolveCallerAsync(
-                                telecomCall,
-                                setOf(CallStateEnum.ACTIVE, CallStateEnum.VOICEMAIL)
-                            )
+                        if (wasWaitingBeingAnswered) {
+                            CallStateManager.clearWaitingCall()
+                        }
+                        if (telecomCall != null &&
+                            (CallStateManager.currentCaller.value == null || wasWaitingBeingAnswered || telecomCall == call)
+                        ) {
+                            val cachedCaller = resolvedCallersByCallId[callKey(telecomCall)]
+                            if (cachedCaller != null) {
+                                CallStateManager.updateCurrentCaller(
+                                    cachedCaller,
+                                    simLabel = resolveAccountLabel(telecomCall)
+                                )
+                            } else {
+                                CallStateManager.updateCurrentCaller(
+                                    buildPreliminaryCaller(telecomCall, isIncoming = false),
+                                    simLabel = resolveAccountLabel(telecomCall)
+                                )
+                                resolveCallerAsync(
+                                    telecomCall,
+                                    setOf(CallStateEnum.ACTIVE, CallStateEnum.VOICEMAIL)
+                                )
+                            }
                         }
                         refreshMultiCallState()
                         syncCurrentAudioStateToManager()
                         startCallForegroundService()
                         // Open CallActivity on pickup/transition unless user explicitly minimized back to app
-                        if (wasRingingOrDialing && !CallStateManager.isUserMinimizedCallUi.value) {
+                        if ((wasRingingOrDialing || wasWaitingBeingAnswered) && !CallStateManager.isUserMinimizedCallUi.value) {
                             launchCallUi("ACTION_OUTGOING_CALL")
                         }
                     }
@@ -579,16 +642,17 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
         call.registerCallback(callCallback, mainHandler)
 
         val currentState = readCallState(call)
-        val liveCount = liveCallsSnapshot().size
-        val isPrimaryCall = activeTelecomCall == null || liveCount <= 1 ||
-            currentState == Call.STATE_ACTIVE || currentState == Call.STATE_DIALING
+        val liveSnapshot = liveCallsSnapshot()
+        val liveCount = liveSnapshot.size
+        val hasOtherLiveCall = liveSnapshot.any { it !== call }
+        val isConcurrentCallWaiting = currentState == Call.STATE_RINGING && (liveCount > 1 || hasOtherLiveCall)
+        val isPrimaryCall = !isConcurrentCallWaiting && (
+            activeTelecomCall == null || liveCount <= 1 ||
+                currentState == Call.STATE_ACTIVE || currentState == Call.STATE_DIALING
+            )
         activeTelecomCall = resolvePrimaryCall() ?: call
         refreshMultiCallState()
         syncCurrentAudioStateToManager()
-
-        if (!isPrimaryCall) {
-            return
-        }
 
         val handle = call.details?.handle?.schemeSpecificPart ?: ""
         val accountLabel = resolveAccountLabel(call)
@@ -597,10 +661,71 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
             return
         }
 
+        if (isConcurrentCallWaiting) {
+            val preliminaryWaiting = buildPreliminaryCaller(call, isIncoming = true)
+            resolvedCallersByCallId[callKey(call)] = preliminaryWaiting
+            val cachedSettings = LyraPreferences.getCachedIncomingSnapshotOrNull()
+                ?: IncomingCallSettingsSnapshot()
+
+            if (!cachedSettings.hasActiveAutoReplyMode) {
+                CallStateManager.onCallWaiting(preliminaryWaiting, simLabel = accountLabel)
+                refreshMultiCallState()
+                startCallForegroundService()
+                if (!CallStateManager.isUserMinimizedCallUi.value &&
+                    (canBringCallUiToFront() || LyraApplication.isAppInForeground)
+                ) {
+                    launchCallUi("ACTION_CALL_WAITING")
+                }
+            }
+
+            serviceScope.launch {
+                val autoReplyDecision = CallAutoReplyCoordinator.evaluateAndExecuteIfActive(
+                    context = applicationContext,
+                    incomingPhoneNumber = handle
+                )
+                if (autoReplyDecision.shouldCutCall) {
+                    mainHandler.post {
+                        runCatching {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                call.reject(Call.REJECT_REASON_DECLINED)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                call.reject(false, null)
+                            }
+                        }
+                        CallStateManager.clearWaitingCall()
+                    }
+                    return@launch
+                }
+
+                val db = LyraDatabase.getDatabase(applicationContext)
+                val prefs = LyraPreferences(applicationContext)
+                val repo = ContactsRepository(applicationContext, db.priorityContactDao(), prefs)
+                val resolvedWaiting = repo.resolveCaller(handle)
+                resolvedCallersByCallId[callKey(call)] = resolvedWaiting
+                if (readCallState(call) == Call.STATE_RINGING) {
+                    CallStateManager.updateWaitingCaller(resolvedWaiting, simLabel = accountLabel)
+                    refreshMultiCallState()
+                    startCallForegroundService()
+                    if (!CallStateManager.isUserMinimizedCallUi.value &&
+                        (canBringCallUiToFront() || LyraApplication.isAppInForeground)
+                    ) {
+                        launchCallUi("ACTION_CALL_WAITING")
+                    }
+                }
+            }
+            return
+        }
+
+        if (!isPrimaryCall) {
+            return
+        }
+
         // Fast optimistic incoming call presentation (<10ms): display Telecom metadata immediately
         // without waiting on DataStore/Room/Contacts disk I/O, then enrich asynchronously.
         if (currentState == Call.STATE_RINGING) {
             val preliminaryCaller = buildPreliminaryCaller(call, isIncoming = true)
+            resolvedCallersByCallId[callKey(call)] = preliminaryCaller
             val cachedSettings = LyraPreferences.getCachedIncomingSnapshotOrNull()
                 ?: IncomingCallSettingsSnapshot()
 
@@ -614,7 +739,8 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
                     incomingScreenEnabled = cachedSettings.isIncomingScreenEnabled,
                     backgroundCallingEnabled = cachedSettings.isBackgroundCallingEnabled,
                     persistentNotificationEnabled = cachedSettings.isPersistentNotificationEnabled,
-                    showCallerPhoto = false
+                    showCallerPhoto = false,
+                    hideSavedContactNumbers = cachedSettings.hideSavedContactNumbers
                 )
             }
 
@@ -646,6 +772,7 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
                 val settings = prefs.getIncomingCallSettingsSnapshot()
                 val repo = ContactsRepository(applicationContext, db.priorityContactDao(), prefs)
                 val resolvedCaller = repo.resolveCaller(handle)
+                resolvedCallersByCallId[callKey(call)] = resolvedCaller
                 if (cachedSettings.hasActiveAutoReplyMode && CallStateManager.callState.value != CallStateEnum.RINGING) {
                     CallStateManager.onIncomingCall(resolvedCaller, simLabel = accountLabel)
                     startCallForegroundService()
@@ -663,7 +790,8 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
                             incomingScreenEnabled = settings.isIncomingScreenEnabled,
                             backgroundCallingEnabled = settings.isBackgroundCallingEnabled,
                             persistentNotificationEnabled = settings.isPersistentNotificationEnabled,
-                            showCallerPhoto = settings.showContactPhotoOnCall
+                            showCallerPhoto = settings.showContactPhotoOnCall,
+                            hideSavedContactNumbers = settings.hideSavedContactNumbers
                         )
                     }
                 }
@@ -683,15 +811,7 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
-        runCatching { call.unregisterCallback(callCallback) }
-        trackedCalls.remove(call)
-        val remaining = liveCallsSnapshot()
-        if (remaining.isEmpty()) {
-            handleCallDisconnectedOrRemoved(call)
-        } else {
-            activeTelecomCall = resolvePrimaryCall()
-            refreshMultiCallState()
-        }
+        handleSingleCallDisconnected(call)
     }
 
     override fun hasLiveCalls(): Boolean {
@@ -776,6 +896,68 @@ class LyraInCallService : InCallService(), TelecomCallBridge {
             if (ok) signalledAny = true
         }
         return signalledAny
+    }
+
+    override fun answerWaitingCall() {
+        val waitingCall = liveCallsSnapshot().lastOrNull { readCallState(it) == Call.STATE_RINGING } ?: return
+        val videoState = runCatching { waitingCall.details?.videoState }.getOrNull()
+            ?: VideoProfile.STATE_AUDIO_ONLY
+        val resolved = resolvedCallersByCallId[callKey(waitingCall)]
+            ?: buildPreliminaryCaller(waitingCall, isIncoming = true)
+        val sim = resolveAccountLabel(waitingCall)
+        activeTelecomCall = waitingCall
+        CallStateManager.updateCurrentCaller(resolved, simLabel = sim)
+        runCatching { waitingCall.answer(videoState) }
+    }
+
+    override fun rejectWaitingCall(): Boolean {
+        val waitingCalls = liveCallsSnapshot().filter { readCallState(it) == Call.STATE_RINGING }
+        if (waitingCalls.isEmpty()) return false
+        var rejectedAny = false
+        waitingCalls.forEach { waitingCall ->
+            val ok = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    waitingCall.reject(Call.REJECT_REASON_DECLINED)
+                } else {
+                    @Suppress("DEPRECATION")
+                    waitingCall.reject(false, null)
+                }
+                true
+            }.getOrDefault(false)
+            if (ok) rejectedAny = true
+        }
+        return rejectedAny
+    }
+
+    override fun endCurrentAndAnswerWaitingCall() {
+        val live = liveCallsSnapshot()
+        val waitingCall = live.lastOrNull { readCallState(it) == Call.STATE_RINGING } ?: return
+        live.filter { it !== waitingCall }.forEach { current ->
+            runCatching { current.disconnect() }
+        }
+        val videoState = runCatching { waitingCall.details?.videoState }.getOrNull()
+            ?: VideoProfile.STATE_AUDIO_ONLY
+        val resolved = resolvedCallersByCallId[callKey(waitingCall)]
+            ?: buildPreliminaryCaller(waitingCall, isIncoming = true)
+        val sim = resolveAccountLabel(waitingCall)
+        activeTelecomCall = waitingCall
+        CallStateManager.updateCurrentCaller(resolved, simLabel = sim)
+        runCatching { waitingCall.answer(videoState) }
+    }
+
+    override fun swapActiveAndHeldCall() {
+        val holdingCall = liveCallsSnapshot().firstOrNull { readCallState(it) == Call.STATE_HOLDING }
+        if (holdingCall != null) {
+            runCatching { holdingCall.unhold() }
+            resolvedCallersByCallId[callKey(holdingCall)]?.let {
+                CallStateManager.updateCurrentCaller(it, simLabel = resolveAccountLabel(holdingCall))
+            }
+            return
+        }
+        val activeCall = liveCallsSnapshot().firstOrNull { readCallState(it) == Call.STATE_ACTIVE }
+        if (activeCall != null) {
+            runCatching { activeCall.hold() }
+        }
     }
 
     override fun toggleHold(hold: Boolean) {

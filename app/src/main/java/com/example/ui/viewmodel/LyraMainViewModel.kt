@@ -161,6 +161,33 @@ internal fun computeCurrentMonthKey(nowMillis: Long = System.currentTimeMillis()
     return String.format(Locale.US, "%04d-%02d", year, month)
 }
 
+internal fun isCallLogFromKnownContact(
+    entry: CallHistoryItemData,
+    knownCoreNumbers: Set<String>,
+    knownNormalizedNumbers: Set<String>
+): Boolean {
+    if (entry.isKnownContact) return true
+    val entryCore = PhoneNumberUtils.extractCoreDigits(entry.phoneNumber)
+    val entryNormalized = PhoneNumberUtils.normalize(entry.phoneNumber)
+    if ((entryCore.isNotEmpty() && entryCore in knownCoreNumbers) ||
+        (entryNormalized.isNotEmpty() && entryNormalized in knownNormalizedNumbers)
+    ) {
+        return true
+    }
+    if (knownCoreNumbers.isEmpty() && knownNormalizedNumbers.isEmpty()) {
+        val rawName = entry.contactName?.trim().orEmpty()
+        if (rawName.isBlank() ||
+            rawName.equals("Unknown Caller", ignoreCase = true) ||
+            rawName.equals("Unknown", ignoreCase = true)
+        ) {
+            return false
+        }
+        val nameCore = PhoneNumberUtils.extractCoreDigits(rawName)
+        return entryCore.isEmpty() || nameCore != entryCore
+    }
+    return false
+}
+
 internal fun computeHomeStats(
     callLogs: List<CallHistoryItemData>,
     contacts: List<ContactItemData>,
@@ -168,16 +195,29 @@ internal fun computeHomeStats(
     nowMillis: Long = System.currentTimeMillis()
 ): HomeStats {
     val realContacts = contacts.filterNot { it.isDemoData }
+    val knownCoreNumbers = realContacts
+        .mapNotNull { PhoneNumberUtils.extractCoreDigits(it.phoneNumber).takeIf(String::isNotEmpty) }
+        .toSet()
+    val knownNormalizedNumbers = realContacts
+        .mapNotNull { PhoneNumberUtils.normalize(it.phoneNumber).takeIf(String::isNotEmpty) }
+        .toSet()
     val realLogs = callLogs.filterNot { it.isDemoData }
     val cycleStartMillis = if (monthlyAutoResetEnabled) computeCurrentMonthStartMillis(nowMillis) else Long.MIN_VALUE
     val cycleLogs = realLogs.filter { it.timestamp >= cycleStartMillis }
 
     val missed = cycleLogs.count { it.callType == CallTypeEnum.MISSED }
-    val unknown = cycleLogs.count { it.contactName.isNullOrBlank() || it.contactName == "Unknown Caller" }
+    val known = cycleLogs.count { entry ->
+        isCallLogFromKnownContact(
+            entry = entry,
+            knownCoreNumbers = knownCoreNumbers,
+            knownNormalizedNumbers = knownNormalizedNumbers
+        )
+    }
+    val unknown = cycleLogs.size - known
     return HomeStats(
         callsToday = cycleLogs.size,
         missedCalls = missed,
-        knownCallers = realContacts.size,
+        knownCallers = known,
         unknownCallers = unknown
     )
 }
@@ -368,6 +408,9 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
     val isVoiceChangerEnabled: StateFlow<Boolean> = preferences.isVoiceChangerEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    val hideSavedContactNumbers: StateFlow<Boolean> = preferences.hideSavedContactNumbers
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val voiceMode: StateFlow<VoiceMode> = voiceChangerEngine.currentMode
     val isVoiceChangerPipelineActive: StateFlow<Boolean> = voiceChangerEngine.isPipelineActive
     val voiceChangerStatus: StateFlow<String?> = voiceChangerEngine.statusMessage
@@ -409,8 +452,12 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     // Call State from Manager
+    val callSessionId: StateFlow<Long> = CallStateManager.callSessionId
     val callState: StateFlow<CallStateEnum> = CallStateManager.callState
     val currentCaller: StateFlow<CallerInfo?> = CallStateManager.currentCaller
+    val waitingCaller: StateFlow<CallerInfo?> = CallStateManager.waitingCaller
+    val waitingCallSimLabel: StateFlow<String> = CallStateManager.waitingCallSimLabel
+    val isWaitingCallSilenced: StateFlow<Boolean> = CallStateManager.isWaitingCallSilenced
     val isOutgoingCall: StateFlow<Boolean> = CallStateManager.isOutgoingCall
     val activeSimLabel: StateFlow<String> = CallStateManager.activeSimLabel
     val callDurationSeconds: StateFlow<Long> = CallStateManager.callDurationSeconds
@@ -1067,6 +1114,11 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
     fun toggleSpeaker() = CallStateManager.toggleSpeaker()
     fun toggleHold() = CallStateManager.toggleHold()
     fun silenceRinger() = CallStateManager.silenceRinger()
+    fun answerWaitingCall() = CallStateManager.answerWaitingCall()
+    fun rejectWaitingCall() = CallStateManager.rejectWaitingCall()
+    fun endCurrentAndAnswerWaitingCall() = CallStateManager.endCurrentAndAnswerWaitingCall()
+    fun silenceWaitingCall() = CallStateManager.silenceWaitingCall()
+    fun swapActiveAndHeldCall() = CallStateManager.swapActiveAndHeldCall()
     fun selectAudioRoute(route: Int) = CallStateManager.selectAudioRoute(route)
     fun mergeConferenceCalls() = CallStateManager.mergeConferenceCalls()
     fun disconnectParticipant(participantId: String) = CallStateManager.disconnectParticipant(participantId)
@@ -1160,6 +1212,24 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
             contactLabel = name
         )
         CallStateManager.onIncomingCall(caller, simLabel = simLabel, isSimulated = true)
+    }
+
+    fun simulateCallWaiting(
+        name: String = "Priya Sharma",
+        number: String = "+91 98222 33445",
+        isKnown: Boolean = true
+    ) {
+        val simLabel = if (preferredSim.value == SimManager.SIM_2) "SIM 2" else "SIM 1"
+        val caller = CallerInfo(
+            phoneNumber = number,
+            formattedNumber = PhoneNumberUtils.formatDisplay(number),
+            displayName = name,
+            isKnown = isKnown,
+            isPriority = false,
+            isOwner = false,
+            contactLabel = if (isKnown) "Mobile" else "Unknown Caller"
+        )
+        CallStateManager.onCallWaiting(caller, simLabel = simLabel)
     }
 
     fun simulateOutgoingCall(
@@ -1344,6 +1414,7 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
     fun setFixDefaultSim(fixed: Boolean) = viewModelScope.launch { preferences.setFixDefaultSim(fixed) }
     fun setAppTheme(style: AppThemeStyle) = viewModelScope.launch { preferences.setThemeMode(style.key) }
     fun setAutoSendQuickSms(enabled: Boolean) = viewModelScope.launch { preferences.setAutoSendQuickSms(enabled) }
+    fun setHideSavedContactNumbers(enabled: Boolean) = viewModelScope.launch { preferences.setHideSavedContactNumbers(enabled) }
 
     fun setShowLyraLogoOnIncoming(enabled: Boolean) = viewModelScope.launch {
         autoReplyRepository.updateFeatureSettings { it.copy(showLyraLogoOnIncoming = enabled) }

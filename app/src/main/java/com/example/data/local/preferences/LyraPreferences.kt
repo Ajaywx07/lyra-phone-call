@@ -107,6 +107,7 @@ class LyraPreferences(private val context: Context) {
         val KEY_KEYPAD_TONE_ENABLED = booleanPreferencesKey("keypad_tone_enabled")
         val KEY_KEYPAD_VOICE_ENABLED = booleanPreferencesKey("keypad_voice_announcement_enabled")
         val KEY_VOICE_CHANGER_ENABLED = booleanPreferencesKey("voice_changer_enabled")
+        val KEY_HIDE_SAVED_CONTACT_NUMBERS = booleanPreferencesKey("hide_saved_contact_numbers")
 
         @Volatile
         private var cachedIncomingSnapshot: IncomingCallSettingsSnapshot? = null
@@ -129,7 +130,8 @@ class LyraPreferences(private val context: Context) {
                 showLyraLogoOnIncoming = preferences[KEY_SHOW_LYRA_LOGO_ON_INCOMING] ?: true,
                 accessibilityAutomationEnabled = preferences[KEY_ACCESSIBILITY_AUTOMATION_ENABLED] ?: false,
                 hasActiveAutoReplyMode = preferences[KEY_AUTO_REPLY_MASTER_ENABLED] ?: false,
-                activeAutoReplyModeId = preferences[KEY_ACTIVE_AUTO_REPLY_MODE_ID] ?: ""
+                activeAutoReplyModeId = preferences[KEY_ACTIVE_AUTO_REPLY_MODE_ID] ?: "",
+                hideSavedContactNumbers = preferences[KEY_HIDE_SAVED_CONTACT_NUMBERS] ?: false
             ).also { cachedIncomingSnapshot = it }
         }
 
@@ -381,6 +383,10 @@ class LyraPreferences(private val context: Context) {
 
     val isVoiceChangerEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[KEY_VOICE_CHANGER_ENABLED] ?: false
+    }
+
+    val hideSavedContactNumbers: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[KEY_HIDE_SAVED_CONTACT_NUMBERS] ?: false
     }
 
     suspend fun getIncomingCallSettingsSnapshot(forceRefresh: Boolean = false): IncomingCallSettingsSnapshot {
@@ -699,6 +705,13 @@ class LyraPreferences(private val context: Context) {
     suspend fun setVoiceChangerEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[KEY_VOICE_CHANGER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setHideSavedContactNumbers(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_HIDE_SAVED_CONTACT_NUMBERS] = enabled
+            snapshotFromPreferences(prefs)
         }
     }
 }

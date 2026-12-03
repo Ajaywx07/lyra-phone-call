@@ -1453,7 +1453,8 @@ fun ConferenceParticipantsSheet(
     isConferenceMerged: Boolean,
     onDisconnectParticipant: (String) -> Unit,
     onToggleHoldParticipant: (String, Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hideSavedContactNumbers: Boolean = false
 ) {
     val colors = LyraTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1553,6 +1554,20 @@ fun ConferenceParticipantsSheet(
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
+                                    val cleanName = participant.name.trim()
+                                    val isDistinctSavedName = cleanName.isNotBlank() &&
+                                        !cleanName.equals("Unknown Caller", ignoreCase = true) &&
+                                        !cleanName.equals("Unknown", ignoreCase = true) &&
+                                        PhoneNumberUtils.extractCoreDigits(cleanName) !=
+                                        PhoneNumberUtils.extractCoreDigits(participant.number)
+                                    val participantSubtitle = if (
+                                        (hideSavedContactNumbers && isDistinctSavedName) ||
+                                        participant.number.isBlank()
+                                    ) {
+                                        participant.state
+                                    } else {
+                                        "${participant.number} • ${participant.state}"
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = participant.name,
@@ -1563,7 +1578,7 @@ fun ConferenceParticipantsSheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${participant.number.ifBlank { "Unknown" }} • ${participant.state}",
+                                            text = participantSubtitle,
                                             color = colors.textSecondary,
                                             fontSize = 11.sp,
                                             maxLines = 1,

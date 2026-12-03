@@ -97,7 +97,10 @@ class LyraCallService : Service() {
         val isHold: Boolean,
         val isRingerSilenced: Boolean,
         val isFullScreenUiVisible: Boolean,
-        val isAppInForeground: Boolean
+        val isAppInForeground: Boolean,
+        val waitingCaller: CallerInfo? = null,
+        val waitingSimLabel: String = "SIM 1",
+        val isWaitingSilenced: Boolean = false
     )
 
     private fun resolveForegroundType(): Int {
@@ -172,8 +175,8 @@ class LyraCallService : Service() {
             CallStateEnum.RINGING -> {
                 val caller = snapshot.caller ?: CallerInfo(
                     phoneNumber = "",
-                    formattedNumber = "Incoming Call",
-                    displayName = "Incoming Call"
+                    formattedNumber = "",
+                    displayName = "Unknown Caller"
                 )
                 NotificationHelper.NOTIFICATION_ID_INCOMING to NotificationHelper.buildIncomingCallNotification(
                     context = this,
@@ -241,7 +244,10 @@ class LyraCallService : Service() {
             isHold = CallStateManager.isHold.value,
             isRingerSilenced = CallStateManager.isRingerSilenced.value,
             isFullScreenUiVisible = CallStateManager.isFullScreenIncomingUiVisible.value,
-            isAppInForeground = LyraApplication.isAppInForeground
+            isAppInForeground = LyraApplication.isAppInForeground,
+            waitingCaller = CallStateManager.waitingCaller.value,
+            waitingSimLabel = CallStateManager.waitingCallSimLabel.value,
+            isWaitingSilenced = CallStateManager.isWaitingCallSilenced.value
         )
     }
 
@@ -265,7 +271,10 @@ class LyraCallService : Service() {
                     isHold = CallStateManager.isHold.value,
                     isRingerSilenced = CallStateManager.isRingerSilenced.value,
                     isFullScreenUiVisible = CallStateManager.isFullScreenIncomingUiVisible.value,
-                    isAppInForeground = LyraApplication.isAppInForeground
+                    isAppInForeground = LyraApplication.isAppInForeground,
+                    waitingCaller = CallStateManager.waitingCaller.value,
+                    waitingSimLabel = CallStateManager.waitingCallSimLabel.value,
+                    isWaitingSilenced = CallStateManager.isWaitingCallSilenced.value
                 )
             }
             val metaFlow = combine(
@@ -277,13 +286,23 @@ class LyraCallService : Service() {
             ) { silenced, fullScreenVisible, inForeground, simLabel, isHold ->
                 arrayOf<Any>(silenced, fullScreenVisible, inForeground, simLabel, isHold)
             }
-            combine(baseFlow, metaFlow) { snap, meta ->
+            val waitingFlow = combine(
+                CallStateManager.waitingCaller,
+                CallStateManager.waitingCallSimLabel,
+                CallStateManager.isWaitingCallSilenced
+            ) { waitingCaller, waitingSim, waitingSilenced ->
+                Triple(waitingCaller, waitingSim, waitingSilenced)
+            }
+            combine(baseFlow, metaFlow, waitingFlow) { snap, meta, waiting ->
                 snap.copy(
                     isRingerSilenced = meta[0] as Boolean,
                     isFullScreenUiVisible = meta[1] as Boolean,
                     isAppInForeground = meta[2] as Boolean,
                     simLabel = meta[3] as String,
-                    isHold = meta[4] as Boolean
+                    isHold = meta[4] as Boolean,
+                    waitingCaller = waiting.first,
+                    waitingSimLabel = waiting.second,
+                    isWaitingSilenced = waiting.third
                 )
             }.collect { snapshot ->
                 val enableProximity = snapshot.state == CallStateEnum.DIALING ||
@@ -316,13 +335,14 @@ class LyraCallService : Service() {
         val showPhoto = settings?.showContactPhotoOnCall ?: true
         val fullscreenEnabled = settings?.isFullscreenIncomingEnabled ?: true
         val incomingScreenEnabled = settings?.isIncomingScreenEnabled ?: true
+        val hideSavedNumbers = settings?.hideSavedContactNumbers ?: false
         val appTheme = AppThemeStyle.fromKey(settings?.themeMode ?: AppThemeStyle.IOS_GLASS.key)
 
         if (snapshot.state == CallStateEnum.RINGING) {
             val caller = snapshot.caller ?: CallerInfo(
                 phoneNumber = "",
-                formattedNumber = "Incoming Call",
-                displayName = "Incoming Call"
+                formattedNumber = "",
+                displayName = "Unknown Caller"
             )
             val isLockedOrOff = NotificationHelper.isDeviceLockedOrScreenOff(this)
             val presentationMode = NotificationHelper.resolveIncomingCallPresentationMode(
@@ -342,7 +362,9 @@ class LyraCallService : Service() {
                     caller = if (showPhoto) caller else caller.copy(photoUri = null),
                     simLabel = snapshot.simLabel,
                     isSilenced = snapshot.isRingerSilenced,
-                    appTheme = appTheme
+                    appTheme = appTheme,
+                    hideSavedContactNumbers = hideSavedNumbers,
+                    isCallWaiting = false
                 )
             } else {
                 hideTopBannerOverlay()
@@ -366,7 +388,8 @@ class LyraCallService : Service() {
                     useFullScreenIntent = useFullScreenIntent,
                     showCallerPhoto = showPhoto,
                     isSilenced = snapshot.isRingerSilenced,
-                    suppressHeadsUpPopup = suppressHeadsUpPopup
+                    suppressHeadsUpPopup = suppressHeadsUpPopup,
+                    hideSavedContactNumbers = hideSavedNumbers
                 )
             }
             runCatching {
@@ -383,9 +406,6 @@ class LyraCallService : Service() {
             }
             return
         }
-
-        // Not ringing anymore -> always tear down any unlocked top incoming banner immediately
-        hideTopBannerOverlay()
 
         if (snapshot.state == CallStateEnum.DIALING ||
             snapshot.state == CallStateEnum.ACTIVE ||
@@ -407,7 +427,8 @@ class LyraCallService : Service() {
                     isSpeakerOn = snapshot.isSpeakerOn,
                     showCallerPhoto = showPhoto,
                     useFullScreenIntent = attachOutgoingFsi,
-                    isHold = snapshot.isHold
+                    isHold = snapshot.isHold,
+                    hideSavedContactNumbers = hideSavedNumbers
                 )
             }
             runCatching {
@@ -418,8 +439,52 @@ class LyraCallService : Service() {
                     foregroundType
                 )
                 activeForegroundNotificationId = NotificationHelper.NOTIFICATION_ID_ASSISTANT
+            }
+
+            val waiting = snapshot.waitingCaller
+            if (waiting != null) {
+                val showWaitingBannerOverlay = !isLockedOrOff &&
+                    !snapshot.isAppInForeground &&
+                    !snapshot.isFullScreenUiVisible &&
+                    PermissionHelper.hasOverlayPermission(this)
+                if (showWaitingBannerOverlay) {
+                    showOrUpdateTopBannerOverlay(
+                        caller = if (showPhoto) waiting else waiting.copy(photoUri = null),
+                        simLabel = snapshot.waitingSimLabel,
+                        isSilenced = snapshot.isWaitingSilenced,
+                        appTheme = appTheme,
+                        hideSavedContactNumbers = hideSavedNumbers,
+                        isCallWaiting = true
+                    )
+                } else {
+                    hideTopBannerOverlay()
+                }
+                if (PermissionHelper.hasNotificationPermission(this)) {
+                    val waitingNotification = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        NotificationHelper.buildIncomingCallNotification(
+                            context = this@LyraCallService,
+                            caller = waiting,
+                            useFullScreenIntent = isLockedOrOff && fullscreenEnabled && !snapshot.isFullScreenUiVisible,
+                            showCallerPhoto = showPhoto,
+                            isSilenced = snapshot.isWaitingSilenced,
+                            suppressHeadsUpPopup = snapshot.isFullScreenUiVisible || showWaitingBannerOverlay || isLockedOrOff,
+                            hideSavedContactNumbers = hideSavedNumbers,
+                            isCallWaiting = true
+                        )
+                    }
+                    runCatching {
+                        NotificationManagerCompat.from(this).notify(
+                            NotificationHelper.NOTIFICATION_ID_INCOMING,
+                            waitingNotification
+                        )
+                    }
+                }
+            } else {
+                hideTopBannerOverlay()
                 NotificationManagerCompat.from(this).cancel(NotificationHelper.NOTIFICATION_ID_INCOMING)
             }
+        } else {
+            hideTopBannerOverlay()
         }
     }
 
@@ -427,7 +492,9 @@ class LyraCallService : Service() {
         caller: CallerInfo,
         simLabel: String,
         isSilenced: Boolean,
-        appTheme: AppThemeStyle
+        appTheme: AppThemeStyle,
+        hideSavedContactNumbers: Boolean = false,
+        isCallWaiting: Boolean = false
     ) {
         val wm = windowManager ?: return
         if (!PermissionHelper.hasOverlayPermission(this)) return
@@ -439,7 +506,9 @@ class LyraCallService : Service() {
                     caller = caller,
                     simLabel = simLabel,
                     isSilenced = isSilenced,
-                    appTheme = appTheme
+                    appTheme = appTheme,
+                    hideSavedContactNumbers = hideSavedContactNumbers,
+                    isCallWaiting = isCallWaiting
                 )
             }
             return
@@ -456,7 +525,9 @@ class LyraCallService : Service() {
                         caller = caller,
                         simLabel = simLabel,
                         isSilenced = isSilenced,
-                        appTheme = appTheme
+                        appTheme = appTheme,
+                        hideSavedContactNumbers = hideSavedContactNumbers,
+                        isCallWaiting = isCallWaiting
                     )
                 }
             }
@@ -492,7 +563,9 @@ class LyraCallService : Service() {
         caller: CallerInfo,
         simLabel: String,
         isSilenced: Boolean,
-        appTheme: AppThemeStyle
+        appTheme: AppThemeStyle,
+        hideSavedContactNumbers: Boolean = false,
+        isCallWaiting: Boolean = false
     ) {
         MyApplicationTheme(appThemeStyle = appTheme) {
             Box(
@@ -504,27 +577,42 @@ class LyraCallService : Service() {
                     caller = caller,
                     activeSimLabel = simLabel,
                     isSilenced = isSilenced,
+                    hideSavedContactNumbers = hideSavedContactNumbers,
+                    isCallWaiting = isCallWaiting,
                     onBannerClick = {
                         hideTopBannerOverlay()
                         CallStateManager.setFullScreenIncomingUiVisible(true)
-                        NotificationHelper.launchCallActivity(applicationContext, "ACTION_INCOMING_CALL")
+                        NotificationHelper.launchCallActivity(
+                            applicationContext,
+                            if (isCallWaiting) "ACTION_CALL_WAITING" else "ACTION_INCOMING_CALL"
+                        )
                     },
                     onAcceptClick = {
                         hideTopBannerOverlay()
-                        CallStateManager.acceptActiveCall()
+                        if (isCallWaiting) {
+                            CallStateManager.answerWaitingCall()
+                        } else {
+                            CallStateManager.acceptActiveCall()
+                        }
                         NotificationHelper.launchCallActivity(applicationContext, "ACTION_OUTGOING_CALL")
                     },
                     onDeclineClick = {
                         hideTopBannerOverlay()
-                        val db = LyraDatabase.getDatabase(applicationContext)
-                        val callRepo = CallRepository(
-                            db.callNoteDao(),
-                            db.callSummaryDao(),
-                            db.priorityContactDao(),
-                            LocalRuleBasedAiRepository()
-                        )
-                        CallStateManager.declineOrEndActiveCall(callRepo)
-                        stopForegroundAndSelf()
+                        if (isCallWaiting) {
+                            CallStateManager.rejectWaitingCall()
+                            NotificationManagerCompat.from(this@LyraCallService)
+                                .cancel(NotificationHelper.NOTIFICATION_ID_INCOMING)
+                        } else {
+                            val db = LyraDatabase.getDatabase(applicationContext)
+                            val callRepo = CallRepository(
+                                db.callNoteDao(),
+                                db.callSummaryDao(),
+                                db.priorityContactDao(),
+                                LocalRuleBasedAiRepository()
+                            )
+                            CallStateManager.declineOrEndActiveCall(callRepo)
+                            stopForegroundAndSelf()
+                        }
                     }
                 )
             }

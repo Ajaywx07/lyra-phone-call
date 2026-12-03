@@ -3,6 +3,7 @@ package com.example.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.data.local.database.LyraDatabase
 import com.example.data.local.preferences.LyraPreferences
@@ -22,7 +23,11 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
         CallStateManager.bindApplicationContext(context)
         when (intent.action) {
             ACTION_ACCEPT_CALL -> {
-                CallStateManager.acceptActiveCall()
+                if (CallStateManager.waitingCaller.value != null) {
+                    CallStateManager.answerWaitingCall()
+                } else {
+                    CallStateManager.acceptActiveCall()
+                }
                 runCatching {
                     ContextCompat.startForegroundService(
                         context,
@@ -33,6 +38,11 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
             }
 
             ACTION_DECLINE_CALL -> {
+                if (CallStateManager.waitingCaller.value != null) {
+                    CallStateManager.rejectWaitingCall()
+                    NotificationManagerCompat.from(context).cancel(NotificationHelper.NOTIFICATION_ID_INCOMING)
+                    return
+                }
                 val db = LyraDatabase.getDatabase(context)
                 val callRepo = CallRepository(
                     db.callNoteDao(),

@@ -235,4 +235,14 @@
     <string name="voice_changer_popup_subtitle">Switch real-time voice effect or reset to normal</string>
     <string name="voice_changer_reset_normal">Normal (Off)</string>
     <string name="voice_changer_routing_note">Runs low-latency local/VoIP DSP monitor; cellular carrier uplink depends on device modem permissions.</string>
+
+    <!-- Privacy & Call Waiting -->
+    <string name="settings_hide_saved_numbers_title">Hide Saved Contact Numbers</string>
+    <string name="settings_hide_saved_numbers_subtitle">Show only contact name on incoming, outgoing, and active call screens</string>
+    <string name="call_waiting_badge">CALL WAITING • %1$s</string>
+    <string name="call_waiting_incoming_label">Incoming 2nd Call</string>
+    <string name="call_waiting_active_held_hint">On call: %1$s • Will be placed on hold</string>
+    <string name="call_waiting_hold_answer">Hold &amp; Answer</string>
+    <string name="call_waiting_end_answer">End &amp; Answer</string>
+    <string name="call_waiting_decline">Decline</string>
 </resources>

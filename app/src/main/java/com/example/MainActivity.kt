@@ -112,6 +112,11 @@ class MainActivity : ComponentActivity() {
                 val activeIntent by latestIntentState
                 val liveCallState by viewModel.callState.collectAsStateWithLifecycle()
                 val currentCaller by viewModel.currentCaller.collectAsStateWithLifecycle()
+                val waitingCaller by viewModel.waitingCaller.collectAsStateWithLifecycle()
+                val waitingCallSimLabel by viewModel.waitingCallSimLabel.collectAsStateWithLifecycle()
+                val isWaitingCallSilenced by viewModel.isWaitingCallSilenced.collectAsStateWithLifecycle()
+                val hideSavedContactNumbers by viewModel.hideSavedContactNumbers.collectAsStateWithLifecycle()
+                val callSessionId by viewModel.callSessionId.collectAsStateWithLifecycle()
                 val activeSimLabel by viewModel.activeSimLabel.collectAsStateWithLifecycle()
                 val isRingerSilenced by viewModel.isRingerSilenced.collectAsStateWithLifecycle()
                 val showContactPhoto by viewModel.showContactPhotoOnCall.collectAsStateWithLifecycle()
@@ -121,6 +126,12 @@ class MainActivity : ComponentActivity() {
                 val isFullScreenIncomingUiVisible by CallStateManager.isFullScreenIncomingUiVisible.collectAsStateWithLifecycle()
                 val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
                 val previousCallState = remember { mutableStateOf(liveCallState) }
+                val rememberedCaller = remember(callSessionId) { mutableStateOf(currentCaller) }
+                LaunchedEffect(currentCaller, callSessionId) {
+                    if (currentCaller != null) {
+                        rememberedCaller.value = currentCaller
+                    }
+                }
                 val animationsEnabled = rememberAnimationsEnabled()
 
                 LaunchedEffect(Unit) {
@@ -197,12 +208,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val isLockedOrScreenOff = NotificationHelper.isDeviceLockedOrScreenOff(this@MainActivity)
-                val showTopIncomingBanner = liveCallState == CallStateEnum.RINGING &&
-                    !isLockedOrScreenOff &&
-                    !isFullScreenIncomingUiVisible &&
-                    currentRoute != LyraDestinations.INCOMING_CALL &&
-                    currentRoute != LyraDestinations.VOICEMAIL
-
                 val isOngoingCallInApp = liveCallState == CallStateEnum.DIALING ||
                     liveCallState == CallStateEnum.ACTIVE ||
                     liveCallState == CallStateEnum.VOICEMAIL
@@ -210,6 +215,18 @@ class MainActivity : ComponentActivity() {
                     currentRoute == LyraDestinations.INCOMING_CALL ||
                     currentRoute == LyraDestinations.VOICEMAIL ||
                     currentRoute == LyraDestinations.CALL_SUMMARY
+                val hasWaitingCallBanner = isOngoingCallInApp &&
+                    waitingCaller != null &&
+                    !isOnDedicatedCallRoute &&
+                    !isLockedOrScreenOff
+                val showTopIncomingBanner = hasWaitingCallBanner || (
+                    liveCallState == CallStateEnum.RINGING &&
+                        !isLockedOrScreenOff &&
+                        !isFullScreenIncomingUiVisible &&
+                        currentRoute != LyraDestinations.INCOMING_CALL &&
+                        currentRoute != LyraDestinations.VOICEMAIL
+                    )
+
                 val showReturnToCallBanner = isOngoingCallInApp &&
                     !isOnDedicatedCallRoute &&
                     !showTopIncomingBanner
@@ -236,12 +253,13 @@ class MainActivity : ComponentActivity() {
                                         .consumeWindowInsets(WindowInsets.statusBars)
                                         .padding(horizontal = 14.dp, vertical = 6.dp)
                                 ) {
+                                    val barCaller = currentCaller ?: rememberedCaller.value
                                     ReturnToCallBar(
-                                        callerName = currentCaller?.displayName
+                                        callerName = barCaller?.displayName
                                             ?.takeIf { it.isNotBlank() }
-                                            ?: currentCaller?.formattedNumber
+                                            ?: barCaller?.formattedNumber
                                             ?.takeIf { it.isNotBlank() }
-                                            ?: currentCaller?.phoneNumber
+                                            ?: barCaller?.phoneNumber
                                             ?.takeIf { it.isNotBlank() }
                                             ?: "Active Call",
                                         callState = liveCallState,
@@ -293,43 +311,78 @@ class MainActivity : ComponentActivity() {
                                 .statusBarsPadding()
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
-                            val caller = currentCaller ?: CallerInfo(
-                                phoneNumber = "",
-                                formattedNumber = "Incoming Call",
-                                displayName = "Incoming Call"
-                            )
+                            val isWaitingMode = hasWaitingCallBanner && waitingCaller != null
+                            val bannerCaller = (if (isWaitingMode) waitingCaller else (currentCaller ?: rememberedCaller.value))
+                                ?: CallerInfo(
+                                    phoneNumber = "",
+                                    formattedNumber = "",
+                                    displayName = "Unknown Caller"
+                                )
                             TopIncomingCallBanner(
-                                caller = if (showContactPhoto) caller else caller.copy(photoUri = null),
-                                activeSimLabel = activeSimLabel,
-                                isSilenced = isRingerSilenced,
+                                caller = if (showContactPhoto) bannerCaller else bannerCaller.copy(photoUri = null),
+                                activeSimLabel = if (isWaitingMode) waitingCallSimLabel else activeSimLabel,
+                                isSilenced = if (isWaitingMode) isWaitingCallSilenced else isRingerSilenced,
+                                hideSavedContactNumbers = hideSavedContactNumbers,
+                                isCallWaiting = isWaitingMode,
                                 onBannerClick = {
-                                    CallStateManager.setFullScreenIncomingUiVisible(true)
-                                    if (!isSimulatedCall && CallStateManager.hasTelecomBridge()) {
-                                        NotificationHelper.launchCallActivity(this@MainActivity, "ACTION_INCOMING_CALL")
+                                    if (isWaitingMode) {
+                                        CallStateManager.setUserMinimizedCallUi(false)
+                                        if (!isSimulatedCall && CallStateManager.hasTelecomBridge()) {
+                                            NotificationHelper.launchCallActivity(this@MainActivity, "ACTION_CALL_WAITING")
+                                        } else {
+                                            runCatching {
+                                                navController.navigate(LyraDestinations.ACTIVE_CALL) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        }
                                     } else {
-                                        runCatching {
-                                            navController.navigate(LyraDestinations.INCOMING_CALL) {
-                                                launchSingleTop = true
+                                        CallStateManager.setFullScreenIncomingUiVisible(true)
+                                        if (!isSimulatedCall && CallStateManager.hasTelecomBridge()) {
+                                            NotificationHelper.launchCallActivity(this@MainActivity, "ACTION_INCOMING_CALL")
+                                        } else {
+                                            runCatching {
+                                                navController.navigate(LyraDestinations.INCOMING_CALL) {
+                                                    launchSingleTop = true
+                                                }
                                             }
                                         }
                                     }
                                 },
                                 onAcceptClick = {
-                                    viewModel.acceptCall()
-                                    if (!isSimulatedCall && CallStateManager.hasTelecomBridge()) {
-                                        NotificationHelper.launchCallActivity(this@MainActivity, "ACTION_OUTGOING_CALL")
+                                    if (isWaitingMode) {
+                                        viewModel.answerWaitingCall()
+                                        if (!isSimulatedCall && CallStateManager.hasTelecomBridge()) {
+                                            NotificationHelper.launchCallActivity(this@MainActivity, NotificationHelper.ACTION_RETURN_TO_CALL)
+                                        } else {
+                                            runCatching {
+                                                navController.navigate(LyraDestinations.ACTIVE_CALL) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        }
                                     } else {
-                                        runCatching {
-                                            navController.navigate(LyraDestinations.ACTIVE_CALL) {
-                                                launchSingleTop = true
+                                        viewModel.acceptCall()
+                                        if (!isSimulatedCall && CallStateManager.hasTelecomBridge()) {
+                                            NotificationHelper.launchCallActivity(this@MainActivity, "ACTION_OUTGOING_CALL")
+                                        } else {
+                                            runCatching {
+                                                navController.navigate(LyraDestinations.ACTIVE_CALL) {
+                                                    launchSingleTop = true
+                                                }
                                             }
                                         }
                                     }
                                 },
                                 onDeclineClick = {
-                                    viewModel.declineCall()
-                                    viewModel.resetCallState()
-                                    NotificationHelper.cancelAllCallNotifications(this@MainActivity)
+                                    if (isWaitingMode) {
+                                        viewModel.rejectWaitingCall()
+                                        NotificationHelper.cancelIncomingNotification(this@MainActivity)
+                                    } else {
+                                        viewModel.declineCall()
+                                        viewModel.resetCallState()
+                                        NotificationHelper.cancelAllCallNotifications(this@MainActivity)
+                                    }
                                 }
                             )
                         }

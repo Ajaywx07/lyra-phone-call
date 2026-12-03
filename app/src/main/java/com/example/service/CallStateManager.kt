@@ -45,6 +45,10 @@ interface TelecomCallBridge {
     fun syncCallsState() {}
     fun disconnectParticipant(participantId: String) {}
     fun holdParticipant(participantId: String, hold: Boolean) {}
+    fun answerWaitingCall() {}
+    fun rejectWaitingCall(): Boolean = false
+    fun endCurrentAndAnswerWaitingCall() {}
+    fun swapActiveAndHeldCall() {}
 }
 
 object CallStateManager {
@@ -61,11 +65,23 @@ object CallStateManager {
         appContext = ctx
     }
 
+    private val _callSessionId = MutableStateFlow(0L)
+    val callSessionId: StateFlow<Long> = _callSessionId.asStateFlow()
+
     private val _callState = MutableStateFlow(CallStateEnum.IDLE)
     val callState: StateFlow<CallStateEnum> = _callState.asStateFlow()
 
     private val _currentCaller = MutableStateFlow<CallerInfo?>(null)
     val currentCaller: StateFlow<CallerInfo?> = _currentCaller.asStateFlow()
+
+    private val _waitingCaller = MutableStateFlow<CallerInfo?>(null)
+    val waitingCaller: StateFlow<CallerInfo?> = _waitingCaller.asStateFlow()
+
+    private val _waitingCallSimLabel = MutableStateFlow("SIM 1")
+    val waitingCallSimLabel: StateFlow<String> = _waitingCallSimLabel.asStateFlow()
+
+    private val _isWaitingCallSilenced = MutableStateFlow(false)
+    val isWaitingCallSilenced: StateFlow<Boolean> = _isWaitingCallSilenced.asStateFlow()
 
     private val _isOutgoingCall = MutableStateFlow(false)
     val isOutgoingCall: StateFlow<Boolean> = _isOutgoingCall.asStateFlow()
@@ -202,7 +218,11 @@ object CallStateManager {
         isSimulated: Boolean = false
     ) {
         timerJob?.cancel()
+        _callSessionId.value += 1L
         _currentCaller.value = caller
+        _waitingCaller.value = null
+        _waitingCallSimLabel.value = simLabel
+        _isWaitingCallSilenced.value = false
         _isOutgoingCall.value = false
         _activeSimLabel.value = simLabel
         _callState.value = CallStateEnum.RINGING
@@ -218,8 +238,37 @@ object CallStateManager {
         _conferenceParticipantCount.value = 1
         _canMergeConference.value = false
         _isConferenceMerged.value = false
+        _conferenceParticipants.value = emptyList()
         _callStatusBanner.value = null
         _currentCallNotes.value = ""
+    }
+
+    fun onCallWaiting(
+        caller: CallerInfo,
+        simLabel: String = "SIM 1"
+    ) {
+        _waitingCaller.value = caller
+        _waitingCallSimLabel.value = simLabel
+        _isWaitingCallSilenced.value = false
+    }
+
+    fun updateWaitingCaller(caller: CallerInfo, simLabel: String? = null) {
+        if (_waitingCaller.value == null) return
+        _waitingCaller.value = caller
+        if (!simLabel.isNullOrBlank()) {
+            _waitingCallSimLabel.value = simLabel
+        }
+    }
+
+    fun clearWaitingCall() {
+        _waitingCaller.value = null
+        _isWaitingCallSilenced.value = false
+    }
+
+    fun silenceWaitingCall() {
+        if (_waitingCaller.value == null) return
+        _isWaitingCallSilenced.value = true
+        runCatching { telecomBridge?.silenceRinger() }
     }
 
     fun updateCurrentCaller(caller: CallerInfo, simLabel: String? = null) {
@@ -239,7 +288,11 @@ object CallStateManager {
         isSimulated: Boolean = false
     ) {
         timerJob?.cancel()
+        _callSessionId.value += 1L
         _currentCaller.value = caller
+        _waitingCaller.value = null
+        _waitingCallSimLabel.value = simLabel
+        _isWaitingCallSilenced.value = false
         _isOutgoingCall.value = true
         _activeSimLabel.value = simLabel
         _callState.value = CallStateEnum.DIALING
@@ -255,6 +308,7 @@ object CallStateManager {
         _conferenceParticipantCount.value = 1
         _canMergeConference.value = false
         _isConferenceMerged.value = false
+        _conferenceParticipants.value = emptyList()
         _callStatusBanner.value = null
         _currentCallNotes.value = ""
     }
@@ -297,6 +351,112 @@ object CallStateManager {
         bridge?.answerCall()
         onCallAnswered()
         bridge?.syncCallsState()
+    }
+
+    fun answerWaitingCall() {
+        val waiting = _waitingCaller.value ?: return
+        val previous = _currentCaller.value
+        _isUserMinimizedCallUi.value = false
+        _waitingCaller.value = null
+        _isWaitingCallSilenced.value = false
+
+        val bridge = telecomBridge
+        if (bridge != null) {
+            bridge.answerWaitingCall()
+            _currentCaller.value = waiting
+            _activeSimLabel.value = _waitingCallSimLabel.value
+            _isOutgoingCall.value = false
+            _isHold.value = false
+            _callStatusBanner.value = if (previous != null) {
+                "${previous.displayName} placed on hold"
+            } else {
+                "Call answered"
+            }
+            onCallAnswered()
+            bridge.syncCallsState()
+        } else {
+            val prevLabel = previous?.displayName?.takeIf { it.isNotBlank() } ?: "Call 1"
+            val currentList = _conferenceParticipants.value.toMutableList()
+            if (currentList.isEmpty() && previous != null) {
+                currentList.add(
+                    CallParticipant(
+                        id = "sim_primary",
+                        name = previous.displayName,
+                        number = previous.phoneNumber,
+                        state = "On Hold",
+                        isHolding = true
+                    )
+                )
+            } else {
+                for (i in currentList.indices) {
+                    currentList[i] = currentList[i].copy(state = "On Hold", isHolding = true)
+                }
+            }
+            currentList.add(
+                CallParticipant(
+                    id = "sim_waiting_${System.currentTimeMillis()}",
+                    name = waiting.displayName,
+                    number = waiting.phoneNumber,
+                    state = "Active",
+                    isHolding = false
+                )
+            )
+            _currentCaller.value = waiting
+            _activeSimLabel.value = _waitingCallSimLabel.value
+            _isOutgoingCall.value = false
+            _isHold.value = false
+            _conferenceParticipants.value = currentList
+            _conferenceParticipantCount.value = currentList.size.coerceAtLeast(2)
+            _canMergeConference.value = true
+            _isConferenceMerged.value = false
+            _callStatusBanner.value = "$prevLabel placed on hold • Connected with ${waiting.displayName}"
+            onCallAnswered()
+        }
+    }
+
+    fun rejectWaitingCall() {
+        if (_waitingCaller.value == null) return
+        val bridge = telecomBridge
+        if (bridge != null) {
+            bridge.rejectWaitingCall()
+            clearWaitingCall()
+            bridge.syncCallsState()
+        } else {
+            clearWaitingCall()
+            _callStatusBanner.value = "Declined waiting call"
+        }
+    }
+
+    fun endCurrentAndAnswerWaitingCall() {
+        val waiting = _waitingCaller.value ?: return
+        _isUserMinimizedCallUi.value = false
+        _waitingCaller.value = null
+        _isWaitingCallSilenced.value = false
+        val bridge = telecomBridge
+        if (bridge != null) {
+            bridge.endCurrentAndAnswerWaitingCall()
+            _currentCaller.value = waiting
+            _activeSimLabel.value = _waitingCallSimLabel.value
+            _isOutgoingCall.value = false
+            _isHold.value = false
+            onCallAnswered()
+            bridge.syncCallsState()
+        } else {
+            _currentCaller.value = waiting
+            _activeSimLabel.value = _waitingCallSimLabel.value
+            _isOutgoingCall.value = false
+            _isHold.value = false
+            _conferenceParticipants.value = emptyList()
+            _conferenceParticipantCount.value = 1
+            _canMergeConference.value = false
+            _isConferenceMerged.value = false
+            _callStatusBanner.value = "Switched to ${waiting.displayName}"
+            onCallAnswered()
+        }
+    }
+
+    fun swapActiveAndHeldCall() {
+        telecomBridge?.swapActiveAndHeldCall()
     }
 
     /**
@@ -452,7 +612,6 @@ object CallStateManager {
         val bridge = telecomBridge
         if (bridge != null) {
             bridge.setSpeaker(newValue)
-            bridge.setAudioRouteMode(targetRoute)
         } else {
             val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             runCatching { am?.isSpeakerphoneOn = newValue }
@@ -599,6 +758,9 @@ object CallStateManager {
         }
         _callState.value = CallStateEnum.IDLE
         _currentCaller.value = null
+        _waitingCaller.value = null
+        _waitingCallSimLabel.value = "SIM 1"
+        _isWaitingCallSilenced.value = false
         _isOutgoingCall.value = false
         _activeSimLabel.value = "SIM 1"
         _callDurationSeconds.value = 0L
@@ -616,6 +778,7 @@ object CallStateManager {
         _conferenceParticipantCount.value = 1
         _canMergeConference.value = false
         _isConferenceMerged.value = false
+        _conferenceParticipants.value = emptyList()
         _callStatusBanner.value = null
         _currentCallNotes.value = ""
     }

@@ -86,6 +86,27 @@ data class CallerInfo(
     val contactLabel: String = "Mobile"
 )
 
+fun CallerInfo.hasDistinctSavedName(): Boolean {
+    if (!isKnown) return false
+    val name = displayName.trim()
+    if (name.isBlank()) return false
+    val nameDigits = name.filter { it.isDigit() }
+    val numberDigits = phoneNumber.filter { it.isDigit() }
+        .ifBlank { formattedNumber.filter { it.isDigit() } }
+    if (numberDigits.isNotEmpty() && nameDigits == numberDigits) return false
+    return !name.equals(phoneNumber.trim(), ignoreCase = true) &&
+        !name.equals(formattedNumber.trim(), ignoreCase = true)
+}
+
+fun CallerInfo.shouldHidePhoneNumber(hideSavedContactNumbers: Boolean): Boolean {
+    return hideSavedContactNumbers && hasDistinctSavedName()
+}
+
+fun CallerInfo.visiblePhoneNumberOrNull(hideSavedContactNumbers: Boolean): String? {
+    if (shouldHidePhoneNumber(hideSavedContactNumbers)) return null
+    return formattedNumber.ifBlank { phoneNumber }.takeIf { it.isNotBlank() }
+}
+
 data class CallHistoryItemData(
     val id: String,
     val phoneNumber: String,
@@ -99,7 +120,8 @@ data class CallHistoryItemData(
     val simLabel: String? = null,
     val isPriority: Boolean = false,
     val isOwner: Boolean = false,
-    val isDemoData: Boolean = false
+    val isDemoData: Boolean = false,
+    val isKnownContact: Boolean = false
 )
 
 data class UnreadMissedCall(
@@ -124,7 +146,8 @@ data class IncomingCallSettingsSnapshot(
     val showLyraLogoOnIncoming: Boolean = true,
     val accessibilityAutomationEnabled: Boolean = false,
     val hasActiveAutoReplyMode: Boolean = false,
-    val activeAutoReplyModeId: String = ""
+    val activeAutoReplyModeId: String = "",
+    val hideSavedContactNumbers: Boolean = false
 )
 
 data class ContactItemData(

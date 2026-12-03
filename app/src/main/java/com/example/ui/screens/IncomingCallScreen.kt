@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.CallScreenStyle
 import com.example.domain.model.CallerInfo
+import com.example.domain.model.visiblePhoneNumberOrNull
 import com.example.ui.components.CallActionButton
 import com.example.ui.components.CallBackgroundAnimation
 import com.example.ui.components.CallerCard
@@ -98,6 +100,7 @@ fun IncomingCallScreen(
 ) {
     val context = LocalContext.current
     val themeColors = LyraTheme.colors
+    val callSessionId by viewModel.callSessionId.collectAsStateWithLifecycle()
     val caller by viewModel.currentCaller.collectAsStateWithLifecycle()
     val activeSimLabel by viewModel.activeSimLabel.collectAsStateWithLifecycle()
     val screenStyle by viewModel.callScreenStyle.collectAsStateWithLifecycle()
@@ -106,6 +109,7 @@ fun IncomingCallScreen(
     val isSilenced by viewModel.isRingerSilenced.collectAsStateWithLifecycle()
     val showContactPhoto by viewModel.showContactPhotoOnCall.collectAsStateWithLifecycle()
     val showLyraLogo by viewModel.showLyraLogoOnIncoming.collectAsStateWithLifecycle()
+    val hideSavedContactNumbers by viewModel.hideSavedContactNumbers.collectAsStateWithLifecycle()
 
     DisposableEffect(Unit) {
         CallStateManager.setFullScreenIncomingUiVisible(true)
@@ -124,16 +128,18 @@ fun IncomingCallScreen(
         viewModel.loadData()
     }
 
-    val defaultCaller = CallerInfo(
-        phoneNumber = "+91 98765 43210",
-        formattedNumber = "+91 98765 43210",
-        displayName = "Ajay",
-        isKnown = true,
-        isPriority = true,
-        isOwner = true,
-        contactLabel = "Owner / Primary Device"
+    var lastKnownCaller by remember(callSessionId) { mutableStateOf(caller) }
+    LaunchedEffect(caller) {
+        if (caller != null) {
+            lastKnownCaller = caller
+        }
+    }
+    val activeCaller = caller ?: lastKnownCaller ?: CallerInfo(
+        phoneNumber = "",
+        formattedNumber = "",
+        displayName = "Unknown Caller",
+        isKnown = false
     )
-    val activeCaller = caller ?: defaultCaller
     val callerPhoto = if (showContactPhoto) activeCaller.photoUri else null
 
     var showQuickMessageDialog by remember { mutableStateOf(false) }
@@ -197,7 +203,8 @@ fun IncomingCallScreen(
                             accentColor = accentColor,
                             primaryTextColor = themeColors.textPrimary,
                             secondaryTextColor = themeColors.primaryGlow,
-                            showAvatar = true
+                            showAvatar = true,
+                            hideSavedContactNumbers = hideSavedContactNumbers
                         )
                     }
                     StandardIncomingActions(
@@ -254,7 +261,8 @@ fun IncomingCallScreen(
                             accentColor = Color.White,
                             primaryTextColor = Color.White,
                             secondaryTextColor = Color(0xFFCBD5E1),
-                            showAvatar = true
+                            showAvatar = true,
+                            hideSavedContactNumbers = hideSavedContactNumbers
                         )
                     }
 
@@ -388,7 +396,8 @@ fun IncomingCallScreen(
                             accentColor = themeColors.primary,
                             primaryTextColor = themeColors.textPrimary,
                             secondaryTextColor = themeColors.primaryGlow,
-                            showAvatar = true
+                            showAvatar = true,
+                            hideSavedContactNumbers = hideSavedContactNumbers
                         )
                     }
 
@@ -463,7 +472,8 @@ fun IncomingCallScreen(
                             accentColor = pixelBlue,
                             primaryTextColor = Color.White,
                             secondaryTextColor = Color(0xFFCBD5E1),
-                            showAvatar = true
+                            showAvatar = true,
+                            hideSavedContactNumbers = hideSavedContactNumbers
                         )
                     }
 
@@ -755,8 +765,10 @@ private fun ElevatedIncomingCallerCard(
     accentColor: Color,
     primaryTextColor: Color,
     secondaryTextColor: Color,
-    showAvatar: Boolean = true
+    showAvatar: Boolean = true,
+    hideSavedContactNumbers: Boolean = false
 ) {
+    val visibleNumber = caller.visiblePhoneNumberOrNull(hideSavedContactNumbers)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -783,20 +795,24 @@ private fun ElevatedIncomingCallerCard(
             fontWeight = FontWeight.ExtraBold,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("incoming_caller_name")
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
+        if (!visibleNumber.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
 
-        Text(
-            text = caller.formattedNumber,
-            color = secondaryTextColor,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.6.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+            Text(
+                text = visibleNumber,
+                color = secondaryTextColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.6.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("incoming_caller_number")
+            )
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 

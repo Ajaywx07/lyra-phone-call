@@ -25,6 +25,7 @@ import com.example.data.local.preferences.LyraPreferences
 import com.example.domain.model.CallStateEnum
 import com.example.domain.model.CallerInfo
 import com.example.domain.model.UnreadMissedCall
+import com.example.domain.model.visiblePhoneNumberOrNull
 import com.example.navigation.LyraDestinations
 import com.example.utils.PermissionHelper
 import com.example.utils.PhoneNumberUtils
@@ -181,7 +182,8 @@ object NotificationHelper {
         incomingScreenEnabled: Boolean = true,
         backgroundCallingEnabled: Boolean = true,
         persistentNotificationEnabled: Boolean = true,
-        showCallerPhoto: Boolean = true
+        showCallerPhoto: Boolean = true,
+        hideSavedContactNumbers: Boolean = false
     ) {
         createNotificationChannels(context)
         val isLockedOrScreenOff = isDeviceLockedOrScreenOff(context)
@@ -223,7 +225,8 @@ object NotificationHelper {
                 useFullScreenIntent = shouldAttachFullScreenIntent,
                 showCallerPhoto = showCallerPhoto,
                 isSilenced = CallStateManager.isRingerSilenced.value,
-                suppressHeadsUpPopup = suppressOsHeadsUp
+                suppressHeadsUpPopup = suppressOsHeadsUp,
+                hideSavedContactNumbers = hideSavedContactNumbers
             )
             runCatching {
                 NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_INCOMING, notification)
@@ -244,19 +247,21 @@ object NotificationHelper {
         useFullScreenIntent: Boolean = false,
         showCallerPhoto: Boolean = true,
         isSilenced: Boolean = false,
-        suppressHeadsUpPopup: Boolean = false
+        suppressHeadsUpPopup: Boolean = false,
+        hideSavedContactNumbers: Boolean = false,
+        isCallWaiting: Boolean = false
     ): Notification {
         createNotificationChannels(context)
 
         val contentIntent = Intent(context, CallActivity::class.java).apply {
-            action = "ACTION_INCOMING_CALL"
+            action = if (isCallWaiting) "ACTION_CALL_WAITING" else "ACTION_INCOMING_CALL"
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
-            10,
+            if (isCallWaiting) 15 else 10,
             contentIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -282,12 +287,30 @@ object NotificationHelper {
         )
 
         val callerPerson = buildPerson(context, caller, includePhoto = showCallerPhoto)
+        val visibleNumber = caller.visiblePhoneNumberOrNull(hideSavedContactNumbers)
         val statusLabel = buildString {
-            when {
-                caller.isOwner -> append("Owner Priority Call • ${caller.formattedNumber}")
-                caller.isPriority -> append("Priority Contact • ${caller.formattedNumber}")
-                caller.isKnown -> append("${caller.contactLabel} • ${caller.formattedNumber}")
-                else -> append("Incoming Call • ${caller.formattedNumber}")
+            if (isCallWaiting) {
+                append("Call Waiting")
+                if (!visibleNumber.isNullOrBlank()) append(" • $visibleNumber")
+            } else {
+                when {
+                    caller.isOwner -> {
+                        append("Owner Priority Call")
+                        if (!visibleNumber.isNullOrBlank()) append(" • $visibleNumber")
+                    }
+                    caller.isPriority -> {
+                        append("Priority Contact")
+                        if (!visibleNumber.isNullOrBlank()) append(" • $visibleNumber")
+                    }
+                    caller.isKnown -> {
+                        append(caller.contactLabel.ifBlank { "Saved Contact" })
+                        if (!visibleNumber.isNullOrBlank()) append(" • $visibleNumber")
+                    }
+                    else -> {
+                        append("Incoming Call")
+                        if (!visibleNumber.isNullOrBlank()) append(" • $visibleNumber")
+                    }
+                }
             }
             if (isSilenced) append(" • Silenced")
         }
@@ -302,7 +325,9 @@ object NotificationHelper {
 
         val builder = NotificationCompat.Builder(context, targetChannelId)
             .setSmallIcon(android.R.drawable.ic_menu_call)
-            .setContentTitle(caller.displayName)
+            .setContentTitle(
+                if (isCallWaiting) "Call Waiting • ${caller.displayName}" else caller.displayName
+            )
             .setContentText(statusLabel)
             .setPriority(notificationPriority)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -339,7 +364,8 @@ object NotificationHelper {
         isSpeakerOn: Boolean,
         showCallerPhoto: Boolean = true,
         useFullScreenIntent: Boolean = false,
-        isHold: Boolean = false
+        isHold: Boolean = false,
+        hideSavedContactNumbers: Boolean = false
     ): Notification {
         createNotificationChannels(context)
 
@@ -393,16 +419,23 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val visibleNumber = displayCaller.visiblePhoneNumberOrNull(hideSavedContactNumbers)
         val subtitle = when (callState) {
-            CallStateEnum.DIALING -> "Dialing ${displayCaller.formattedNumber}..."
+            CallStateEnum.DIALING -> if (!visibleNumber.isNullOrBlank()) {
+                "Dialing $visibleNumber..."
+            } else {
+                "Dialing..."
+            }
             CallStateEnum.VOICEMAIL -> "Lyra Voicemail Screening • Active"
             else -> buildString {
                 if (isHold) {
                     append("On Hold • ")
                 }
-                append(displayCaller.formattedNumber.ifBlank { "Ongoing call" })
-                if (!isHold && displayCaller.formattedNumber.isNotBlank()) {
-                    append(" • Ongoing")
+                if (!visibleNumber.isNullOrBlank()) {
+                    append(visibleNumber)
+                    if (!isHold) append(" • Ongoing")
+                } else {
+                    append("Ongoing call")
                 }
                 if (isMuted) append(" • Muted")
                 if (isSpeakerOn) append(" • Speaker")
@@ -674,6 +707,10 @@ object NotificationHelper {
 
     fun clearMissedCallNotification(context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_MISSED_CALL)
+    }
+
+    fun cancelIncomingNotification(context: Context) {
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_INCOMING)
     }
 
     fun cancelAllCallNotifications(context: Context) {

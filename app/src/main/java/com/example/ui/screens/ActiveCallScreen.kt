@@ -32,8 +32,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BluetoothAudio
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Dialpad
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
@@ -51,6 +54,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,6 +89,7 @@ import com.example.domain.model.CallScreenStyle
 import com.example.domain.model.CallStateEnum
 import androidx.compose.foundation.clickable
 import com.example.domain.model.CallerInfo
+import com.example.domain.model.visiblePhoneNumberOrNull
 import com.example.service.CallStateManager
 import com.example.ui.components.AudioRoutePickerDialog
 import com.example.ui.components.CallActionButton
@@ -136,16 +141,61 @@ fun ActiveCallScreen(
     val isVoiceChangerEnabled by viewModel.isVoiceChangerEnabled.collectAsStateWithLifecycle()
     val activeVoiceMode by viewModel.voiceMode.collectAsStateWithLifecycle()
     val voiceChangerStatus by viewModel.voiceChangerStatus.collectAsStateWithLifecycle()
+    val callSessionId by viewModel.callSessionId.collectAsStateWithLifecycle()
+    val waitingCaller by viewModel.waitingCaller.collectAsStateWithLifecycle()
+    val waitingCallSimLabel by viewModel.waitingCallSimLabel.collectAsStateWithLifecycle()
+    val isWaitingCallSilenced by viewModel.isWaitingCallSilenced.collectAsStateWithLifecycle()
+    val hideSavedContactNumbers by viewModel.hideSavedContactNumbers.collectAsStateWithLifecycle()
 
-    val defaultCaller = CallerInfo(
-        phoneNumber = "+91 98765 43210",
-        formattedNumber = "+91 98765 43210",
-        displayName = "Ajay",
-        isKnown = true,
-        isPriority = true,
-        isOwner = true
+    var rememberedCaller by remember(callSessionId) { mutableStateOf(caller) }
+    LaunchedEffect(caller, callSessionId) {
+        if (caller != null) {
+            rememberedCaller = caller
+        }
+    }
+    var rememberedIsOutgoing by remember(callSessionId) { mutableStateOf(isOutgoing) }
+    var rememberedSimLabel by remember(callSessionId) { mutableStateOf(activeSimLabel) }
+    var rememberedDuration by remember(callSessionId) { mutableStateOf(durationSeconds) }
+    var wasConnectedOrActive by remember(callSessionId) {
+        mutableStateOf(
+            callState == CallStateEnum.ACTIVE ||
+                callState == CallStateEnum.VOICEMAIL ||
+                durationSeconds > 0L
+        )
+    }
+    LaunchedEffect(callState, isOutgoing, activeSimLabel, durationSeconds, callSessionId) {
+        if (callState == CallStateEnum.ACTIVE || callState == CallStateEnum.VOICEMAIL) {
+            wasConnectedOrActive = true
+            rememberedDuration = durationSeconds
+        }
+        if (callState != CallStateEnum.DISCONNECTED && callState != CallStateEnum.IDLE) {
+            rememberedIsOutgoing = isOutgoing
+            if (activeSimLabel.isNotBlank()) {
+                rememberedSimLabel = activeSimLabel
+            }
+        }
+    }
+
+    val activeCaller = caller ?: rememberedCaller ?: CallerInfo(
+        phoneNumber = "",
+        formattedNumber = "",
+        displayName = "Unknown Caller"
     )
-    val activeCaller = caller ?: defaultCaller
+    val displayIsOutgoing = if (callState == CallStateEnum.DISCONNECTED || callState == CallStateEnum.IDLE) {
+        rememberedIsOutgoing
+    } else {
+        isOutgoing
+    }
+    val displaySimLabel = if (callState == CallStateEnum.DISCONNECTED || callState == CallStateEnum.IDLE) {
+        rememberedSimLabel
+    } else {
+        activeSimLabel
+    }
+    val displayDurationSeconds = if (callState == CallStateEnum.DISCONNECTED || callState == CallStateEnum.IDLE) {
+        rememberedDuration.coerceAtLeast(durationSeconds)
+    } else {
+        durationSeconds
+    }
 
     val conferenceParticipants by viewModel.conferenceParticipants.collectAsStateWithLifecycle()
     var showKeypadDialog by remember { mutableStateOf(false) }
@@ -170,6 +220,12 @@ fun ActiveCallScreen(
     LaunchedEffect(isVoiceChangerEnabled) {
         if (!isVoiceChangerEnabled) {
             showVoiceChangerPopup = false
+        }
+    }
+
+    LaunchedEffect(isBluetoothAvailable) {
+        if (!isBluetoothAvailable && showAudioRouteMenu) {
+            showAudioRouteMenu = false
         }
     }
 
@@ -217,7 +273,8 @@ fun ActiveCallScreen(
         !showMoreSheet &&
         !showAudioRouteMenu &&
         !showConferenceParticipantsSheet &&
-        !showVoiceChangerPopup
+        !showVoiceChangerPopup &&
+        waitingCaller == null
 
     BackHandler(
         enabled = onNavigateBackToApp != null &&
@@ -241,13 +298,16 @@ fun ActiveCallScreen(
         onCancelCall()
     }
 
-    val minutes = durationSeconds / 60
-    val seconds = durationSeconds % 60
+    val minutes = displayDurationSeconds / 60
+    val seconds = displayDurationSeconds % 60
     val durationFormatted = String.format("%02d:%02d", minutes, seconds)
 
+    val isEndingTransition = callState == CallStateEnum.DISCONNECTED ||
+        (wasConnectedOrActive && callState == CallStateEnum.IDLE)
     val statusText = when {
+        isEndingTransition -> "Ending call..."
         isHold -> stringResource(R.string.call_status_on_hold)
-        callState == CallStateEnum.DIALING -> stringResource(R.string.call_status_calling_sim, activeSimLabel)
+        callState == CallStateEnum.DIALING -> stringResource(R.string.call_status_calling_sim, displaySimLabel)
         else -> durationFormatted
     }
 
@@ -288,8 +348,9 @@ fun ActiveCallScreen(
             ) {
                 TopIncomingCallBanner(
                     caller = activeCaller,
-                    activeSimLabel = activeSimLabel,
+                    activeSimLabel = displaySimLabel,
                     isSilenced = false,
+                    hideSavedContactNumbers = hideSavedContactNumbers,
                     onBannerClick = {},
                     onAcceptClick = { viewModel.acceptCall() },
                     onDeclineClick = { viewModel.declineCall() }
@@ -378,7 +439,7 @@ fun ActiveCallScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "${if (isOutgoing) "OUTGOING CALL" else "ACTIVE CALL"} • $activeSimLabel • ${screenStyle.displayName}",
+                                text = "${if (displayIsOutgoing) "OUTGOING CALL" else "ACTIVE CALL"} • $displaySimLabel • ${screenStyle.displayName}",
                                 color = accentColor,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -474,19 +535,25 @@ fun ActiveCallScreen(
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("active_call_caller_name")
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = activeCaller.formattedNumber,
-                        color = accentColor,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val visibleActiveNumber = activeCaller.visiblePhoneNumberOrNull(hideSavedContactNumbers)
+                    if (!visibleActiveNumber.isNullOrBlank() &&
+                        !visibleActiveNumber.equals(activeCaller.displayName.trim(), ignoreCase = true)
+                    ) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = visibleActiveNumber,
+                            color = accentColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("active_call_caller_number")
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(10.dp))
 
@@ -562,7 +629,12 @@ fun ActiveCallScreen(
                             label = stringResource(R.string.call_action_audio),
                             onClick = {
                                 viewModel.refreshAudioDeviceAvailability()
-                                showAudioRouteMenu = true
+                                if (CallStateManager.isBluetoothAvailable.value) {
+                                    showAudioRouteMenu = true
+                                } else {
+                                    showAudioRouteMenu = false
+                                    viewModel.toggleSpeaker()
+                                }
                             },
                             containerColor = if (isCustomAudioRouteActive) accentColor else overlayButtonSurface,
                             contentColor = if (isCustomAudioRouteActive) onAccentColor else overlayTextPrimary,
@@ -650,7 +722,8 @@ fun ActiveCallScreen(
                     Spacer(modifier = Modifier.height(if (compactHeight) 18.dp else 28.dp))
 
                     // End / Cancel Call Stretched Pill (~70% width relative to main controls container)
-                    val isCanceling = callState == CallStateEnum.DIALING || callState == CallStateEnum.IDLE
+                    val isCanceling = !wasConnectedOrActive &&
+                        (callState == CallStateEnum.DIALING || callState == CallStateEnum.IDLE)
                     val endTag = if (isCanceling) "Cancel Call" else "End Call"
                     val endLabel = if (isCanceling) {
                         stringResource(R.string.call_action_cancel_call)
@@ -711,6 +784,23 @@ fun ActiveCallScreen(
                 activeCallerName = activeCaller.displayName,
                 onPlaceSecondaryCall = { number -> viewModel.addCallParticipant(number) },
                 onDismiss = { showAddCallScreen = false }
+            )
+        }
+
+        // Call Waiting Incoming 2nd Call Overlay while Call 1 is active
+        val currentWaiting = waitingCaller
+        if (currentWaiting != null) {
+            CallWaitingIncomingOverlay(
+                waitingCaller = currentWaiting,
+                waitingSimLabel = waitingCallSimLabel,
+                isSilenced = isWaitingCallSilenced,
+                activeCallerName = activeCaller.displayName,
+                hideSavedContactNumbers = hideSavedContactNumbers,
+                accentColor = accentColor,
+                onSilence = { viewModel.silenceWaitingCall() },
+                onDecline = { viewModel.rejectWaitingCall() },
+                onEndCurrentAndAnswer = { viewModel.endCurrentAndAnswerWaitingCall() },
+                onHoldAndAnswer = { viewModel.answerWaitingCall() }
             )
         }
 
@@ -785,9 +875,291 @@ fun ActiveCallScreen(
         ConferenceParticipantsSheet(
             participants = conferenceParticipants,
             isConferenceMerged = isConferenceMerged,
+            hideSavedContactNumbers = hideSavedContactNumbers,
             onDisconnectParticipant = { viewModel.disconnectParticipant(it) },
             onToggleHoldParticipant = { id, hold -> viewModel.toggleHoldParticipant(id, hold) },
             onDismiss = { showConferenceParticipantsSheet = false }
         )
     }
 }
+
+@Composable
+private fun CallWaitingIncomingOverlay(
+    waitingCaller: CallerInfo,
+    waitingSimLabel: String,
+    isSilenced: Boolean,
+    activeCallerName: String,
+    hideSavedContactNumbers: Boolean,
+    accentColor: Color,
+    onSilence: () -> Unit,
+    onDecline: () -> Unit,
+    onEndCurrentAndAnswer: () -> Unit,
+    onHoldAndAnswer: () -> Unit
+) {
+    val colors = LyraTheme.colors
+    val visibleWaitingNumber = waitingCaller.visiblePhoneNumberOrNull(hideSavedContactNumbers)
+    val badgeBase = stringResource(R.string.call_waiting_badge, waitingSimLabel)
+    val badgeText = if (isSilenced) "$badgeBase • SILENCED" else badgeBase
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xF2080A12))
+            .pointerInput(Unit) {}
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+            .testTag("call_waiting_incoming_overlay")
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .fillMaxSize()
+                .align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top badge & currently active call hint
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    color = accentColor.copy(alpha = 0.18f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SimCard,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = badgeText,
+                            color = accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    color = colors.surfaceElevated.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, AmberPriority.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = stringResource(R.string.call_waiting_active_held_hint, activeCallerName),
+                        color = AmberPriority,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                            .testTag("waiting_active_caller_hint")
+                    )
+                }
+            }
+
+            // Center waiting caller details
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.call_waiting_incoming_label),
+                    color = Color(0xFF94A3B8),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                LyraContactAvatar(
+                    name = waitingCaller.displayName,
+                    photoUri = waitingCaller.photoUri,
+                    isOwner = waitingCaller.isOwner,
+                    isPriority = waitingCaller.isPriority,
+                    size = 104.dp,
+                    accentColor = accentColor
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text(
+                    text = waitingCaller.displayName.ifBlank { visibleWaitingNumber ?: "Unknown Caller" },
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("waiting_caller_name")
+                )
+
+                if (!visibleWaitingNumber.isNullOrBlank() &&
+                    !visibleWaitingNumber.equals(waitingCaller.displayName.trim(), ignoreCase = true)
+                ) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = visibleWaitingNumber,
+                        color = accentColor,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("waiting_caller_number")
+                    )
+                }
+            }
+
+            // Bottom Call Waiting Actions
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onSilence,
+                        enabled = !isSilenced,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .height(50.dp)
+                            .testTag("waiting_call_silence_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsOff,
+                            contentDescription = "Silence waiting ringer",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isSilenced) "Silenced" else "Silence",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+
+                    Button(
+                        onClick = onDecline,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CrimsonDecline,
+                            contentColor = Color.White
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .height(50.dp)
+                            .testTag("waiting_call_decline_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CallEnd,
+                            contentDescription = stringResource(R.string.call_waiting_decline),
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.call_waiting_decline),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Button(
+                        onClick = onEndCurrentAndAnswer,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberPriority,
+                            contentColor = Color.Black
+                        ),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 52.dp)
+                            .height(56.dp)
+                            .testTag("waiting_call_end_and_answer_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CallEnd,
+                            contentDescription = stringResource(R.string.call_waiting_end_answer),
+                            tint = Color.Black,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.call_waiting_end_answer),
+                            color = Color.Black,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Button(
+                        onClick = onHoldAndAnswer,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldAccept,
+                            contentColor = Color.White
+                        ),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 52.dp)
+                            .height(56.dp)
+                            .testTag("waiting_call_answer_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Call,
+                            contentDescription = stringResource(R.string.call_waiting_hold_answer),
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.call_waiting_hold_answer),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.CallStateEnum
 import com.example.domain.model.CallerInfo
+import com.example.domain.model.shouldHidePhoneNumber
+import com.example.domain.model.visiblePhoneNumberOrNull
 import com.example.service.CallStateManager
 import com.example.ui.theme.AmberPriority
 import com.example.ui.theme.CrimsonDecline
@@ -611,7 +613,9 @@ fun TopIncomingCallBanner(
     onBannerClick: () -> Unit,
     onAcceptClick: () -> Unit,
     onDeclineClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hideSavedContactNumbers: Boolean = false,
+    isCallWaiting: Boolean = false
 ) {
     val statusBadgeColor = when {
         caller.isOwner -> AmberPriority
@@ -619,11 +623,14 @@ fun TopIncomingCallBanner(
         else -> Color(0xFF67E8F9)
     }
     val statusLabel = when {
+        isCallWaiting && isSilenced -> "CALL WAITING • $activeSimLabel • SILENCED"
+        isCallWaiting -> "CALL WAITING • $activeSimLabel"
         isSilenced -> "INCOMING • $activeSimLabel • SILENCED"
         caller.isOwner -> "OWNER PRIORITY • $activeSimLabel"
         caller.isPriority -> "PRIORITY CALL • $activeSimLabel"
         else -> "INCOMING CALL • $activeSimLabel"
     }
+    val visibleNumber = caller.visiblePhoneNumberOrNull(hideSavedContactNumbers)
 
     EdgeGlowCapsuleContainer(
         modifier = modifier
@@ -683,7 +690,7 @@ fun TopIncomingCallBanner(
                     Spacer(modifier = Modifier.height(2.dp))
 
                     Text(
-                        text = caller.displayName.ifBlank { caller.formattedNumber.ifBlank { "Incoming Caller" } },
+                        text = caller.displayName.ifBlank { visibleNumber ?: "Unknown Caller" },
                         color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
@@ -694,16 +701,20 @@ fun TopIncomingCallBanner(
 
                     Text(
                         text = buildString {
-                            val sub = caller.formattedNumber.ifBlank { caller.phoneNumber }
-                            append(sub)
-                            if (!caller.isKnown && sub.isNotBlank()) {
-                                append(" • Tap to expand")
+                            if (!visibleNumber.isNullOrBlank()) {
+                                append(visibleNumber)
+                                if (!caller.isKnown) {
+                                    append(" • Tap to expand")
+                                }
+                            } else if (caller.shouldHidePhoneNumber(hideSavedContactNumbers)) {
+                                append(if (isCallWaiting) "Tap to manage waiting call" else "Tap banner for full screen")
                             }
                         }.ifBlank { "Tap banner for full screen" },
                         color = Color(0xFFCBD5E1),
                         fontSize = 12.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("top_banner_caller_subtitle")
                     )
                 }
             }
