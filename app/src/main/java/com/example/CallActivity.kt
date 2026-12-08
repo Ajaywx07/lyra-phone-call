@@ -195,14 +195,32 @@ class CallActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        configureLockScreenWindow()
+        CallStateManager.syncWithLiveTelecomBridge()
+        if (CallStateManager.callState.value == CallStateEnum.RINGING) {
+            CallStateManager.setFullScreenIncomingUiVisible(true)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        configureLockScreenWindow()
         CallStateManager.syncWithLiveTelecomBridge()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) {
+            CallStateManager.setFullScreenIncomingUiVisible(false)
+        }
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        configureLockScreenWindow()
         configureAppCheck(this, intent)
         handleCallActionIntent(intent)
     }

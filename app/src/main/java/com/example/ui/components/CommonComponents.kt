@@ -60,7 +60,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -684,6 +687,62 @@ fun CallerCard(
             else -> StatusBadge(type = BadgeType.UNKNOWN, customText = "Unknown Caller")
         }
     }
+}
+
+val WhatsAppLogoIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "WhatsAppLogo",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.White),
+            pathFillType = PathFillType.EvenOdd
+        ) {
+            // Outer rounded chat bubble with bottom-left pointer
+            moveTo(12.04f, 2.0f)
+            curveTo(17.51f, 2.0f, 21.94f, 6.43f, 21.94f, 11.9f)
+            curveTo(21.94f, 17.37f, 17.51f, 21.8f, 12.04f, 21.8f)
+            curveTo(10.30f, 21.8f, 8.67f, 21.36f, 7.26f, 20.58f)
+            lineTo(2.05f, 21.95f)
+            lineTo(3.45f, 16.85f)
+            curveTo(2.60f, 15.38f, 2.14f, 13.70f, 2.14f, 11.9f)
+            curveTo(2.14f, 6.43f, 6.57f, 2.0f, 12.04f, 2.0f)
+            close()
+
+            // Inner bubble ring cutout
+            moveTo(12.04f, 3.8f)
+            curveTo(16.51f, 3.8f, 20.14f, 7.43f, 20.14f, 11.9f)
+            curveTo(20.14f, 16.37f, 16.51f, 20.0f, 12.04f, 20.0f)
+            curveTo(10.40f, 20.0f, 8.85f, 19.52f, 7.55f, 18.68f)
+            lineTo(4.50f, 19.48f)
+            lineTo(5.32f, 16.50f)
+            curveTo(4.42f, 15.14f, 3.94f, 13.57f, 3.94f, 11.9f)
+            curveTo(3.94f, 7.43f, 7.57f, 3.8f, 12.04f, 3.8f)
+            close()
+
+            // Classic WhatsApp phone handset silhouette inside bubble
+            moveTo(9.55f, 7.75f)
+            curveTo(9.25f, 7.50f, 8.70f, 7.52f, 8.40f, 7.85f)
+            lineTo(7.90f, 8.45f)
+            curveTo(7.55f, 8.95f, 7.45f, 9.65f, 7.65f, 10.35f)
+            curveTo(8.35f, 12.75f, 11.20f, 15.55f, 13.85f, 16.25f)
+            curveTo(14.55f, 16.45f, 15.25f, 16.30f, 15.80f, 15.85f)
+            lineTo(16.35f, 15.25f)
+            curveTo(16.65f, 14.90f, 16.60f, 14.35f, 16.20f, 14.05f)
+            lineTo(14.60f, 13.20f)
+            curveTo(14.22f, 13.00f, 13.78f, 13.08f, 13.52f, 13.40f)
+            lineTo(12.90f, 14.15f)
+            curveTo(11.65f, 13.52f, 10.50f, 12.38f, 9.90f, 11.12f)
+            lineTo(10.65f, 10.48f)
+            curveTo(10.95f, 10.22f, 11.02f, 9.82f, 10.84f, 9.48f)
+            lineTo(10.05f, 7.90f)
+            curveTo(9.92f, 7.76f, 9.75f, 7.68f, 9.55f, 7.75f)
+            close()
+        }
+    }.build()
 }
 
 @Composable

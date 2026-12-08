@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CallMade
@@ -77,6 +76,7 @@ import com.example.ui.components.LyraTopBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SimChooserDialog
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.WhatsAppLogoIcon
 import com.example.ui.components.shouldPromptForSim
 import com.example.ui.theme.AmberPriority
 import com.example.ui.theme.CrimsonDecline
@@ -275,7 +275,7 @@ fun ContactDetailsScreen(
                         )
 
                         CallActionButton(
-                            icon = Icons.AutoMirrored.Filled.Chat,
+                            icon = WhatsAppLogoIcon,
                             label = "WhatsApp",
                             onClick = { ExternalIntentHelper.openWhatsAppChat(context, contact.phoneNumber) },
                             containerColor = Color(0xFF25D366),

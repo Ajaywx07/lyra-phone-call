@@ -153,6 +153,7 @@ fun SettingsScreen(
     val keypadToneEnabled by viewModel.keypadToneEnabled.collectAsStateWithLifecycle()
     val keypadVoiceAnnouncementEnabled by viewModel.keypadVoiceAnnouncementEnabled.collectAsStateWithLifecycle()
     val isVoiceChangerEnabled by viewModel.isVoiceChangerEnabled.collectAsStateWithLifecycle()
+    val isVoicemailEnabled by viewModel.isVoicemailEnabled.collectAsStateWithLifecycle()
     val hideSavedContactNumbers by viewModel.hideSavedContactNumbers.collectAsStateWithLifecycle()
     val autoReplyMasterEnabled by viewModel.autoReplyMasterEnabled.collectAsStateWithLifecycle()
     val activeAutoReplyMode by viewModel.activeAutoReplyMode.collectAsStateWithLifecycle()
@@ -495,7 +496,7 @@ fun SettingsScreen(
                 ExpandableSettingsModule(
                     moduleKey = "ai_engine",
                     title = "AI Provider & Voicemail Engine",
-                    summary = "${draftProvider.displayName} • ${draftModel.ifBlank { "gemini-3.8-flash" }}",
+                    summary = "${draftProvider.displayName} • ${if (isVoicemailEnabled) "Voicemail On" else "Voicemail Off"} • ${draftModel.ifBlank { "gemini-3.8-flash" }}",
                     icon = Icons.Default.AutoAwesome,
                     expanded = aiEngineExpanded,
                     onToggleExpand = { aiEngineExpanded = !aiEngineExpanded },
@@ -545,7 +546,9 @@ fun SettingsScreen(
                         },
                         onDeleteApiKey = {
                             showDeleteApiKeyConfirm = true
-                        }
+                        },
+                        voicemailEnabled = isVoicemailEnabled,
+                        onVoicemailEnabledChange = { viewModel.setVoicemailEnabled(it) }
                     )
                 }
             }

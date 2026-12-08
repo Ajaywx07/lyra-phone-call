@@ -197,7 +197,8 @@ object NotificationHelper {
         )
 
         val shouldAttachFullScreenIntent =
-            presentationMode == IncomingCallPresentationMode.FULL_SCREEN_LOCKED &&
+            (presentationMode == IncomingCallPresentationMode.FULL_SCREEN_LOCKED ||
+                (isLockedOrScreenOff && incomingScreenEnabled)) &&
                 fullscreenPreferenceEnabled
 
         val hasCustomComposeBannerSurface = presentationMode == IncomingCallPresentationMode.TOP_BANNER_UNLOCKED &&

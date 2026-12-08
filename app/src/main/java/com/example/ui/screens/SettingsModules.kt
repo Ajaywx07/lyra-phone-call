@@ -472,13 +472,26 @@ fun AiEngineModuleBody(
     aiConnectionStatus: String?,
     onSaveConfig: () -> Unit,
     onTestConnection: () -> Unit,
-    onDeleteApiKey: () -> Unit
+    onDeleteApiKey: () -> Unit,
+    voicemailEnabled: Boolean = true,
+    onVoicemailEnabledChange: (Boolean) -> Unit = {}
 ) {
     val colors = LyraTheme.colors
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        CapsuleToggle(
+            title = stringResource(R.string.settings_voicemail_enabled_title),
+            subtitle = stringResource(R.string.settings_voicemail_enabled_subtitle),
+            icon = Icons.Default.Voicemail,
+            checked = voicemailEnabled,
+            onCheckedChange = onVoicemailEnabledChange,
+            accentColor = colors.primary,
+            testTag = "toggle_voicemail_enabled"
+        )
+        CapsuleGroupDivider()
+
         Text(
             text = draftProvider.subtitle,
             color = colors.primaryGlow,

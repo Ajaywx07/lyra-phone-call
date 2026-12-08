@@ -389,17 +389,7 @@ fun RecentCallCard(
         CallTypeEnum.REJECTED -> Triple(Icons.Default.CallEnd, colors.declineColor, "Rejected")
     }
     val isMissedOrRejected = item.callType == CallTypeEnum.MISSED || item.callType == CallTypeEnum.REJECTED
-    val statusPillText = when (item.callType) {
-        CallTypeEnum.MISSED -> "Missed"
-        CallTypeEnum.REJECTED -> "Rejected"
-        CallTypeEnum.INCOMING, CallTypeEnum.OUTGOING -> {
-            if (item.durationSeconds > 0L && item.formattedDuration.isNotBlank()) {
-                "$typeLabel • ${item.formattedDuration}"
-            } else {
-                typeLabel
-            }
-        }
-    }
+    val statusPillText = typeLabel
 
     Surface(
         modifier = modifier
@@ -511,11 +501,13 @@ fun RecentCallCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         color = typeColor.copy(alpha = 0.14f),
-                        shape = CircleShape
+                        shape = CircleShape,
+                        border = BorderStroke(0.9.dp, typeColor.copy(alpha = 0.35f)),
+                        modifier = Modifier.defaultMinSize(minWidth = 68.dp)
                     ) {
                         Text(
                             text = statusPillText,
@@ -524,29 +516,11 @@ fun RecentCallCard(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
+                            textAlign = TextAlign.Center,
                             modifier = Modifier
-                                .padding(horizontal = 7.dp, vertical = 1.dp)
+                                .padding(horizontal = 8.dp, vertical = 1.dp)
                                 .testTag("recent_status_${item.id}")
                         )
-                    }
-                    item.simLabel?.takeIf { it.isNotBlank() }?.let { sim ->
-                        Surface(
-                            color = colors.surfaceElevated,
-                            shape = CircleShape,
-                            border = BorderStroke(0.8.dp, colors.glassBorder)
-                        ) {
-                            Text(
-                                text = sim,
-                                color = colors.textSecondary,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                                    .testTag("recent_sim_badge_${item.id}")
-                            )
-                        }
                     }
                     Text(
                         text = item.formattedDate,

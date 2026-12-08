@@ -4,6 +4,11 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.BorderStroke
@@ -28,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -37,7 +41,6 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Voicemail
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,8 +61,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -215,10 +221,6 @@ fun IncomingCallScreen(
                             viewModel.declineCall()
                             onDeclineCall()
                         },
-                        onVoicemail = {
-                            viewModel.startVoicemailScreening()
-                            onVoicemailCall()
-                        },
                         onAccept = {
                             viewModel.acceptCall()
                             onAcceptCall()
@@ -266,7 +268,7 @@ fun IncomingCallScreen(
                         )
                     }
 
-                    // iOS Bottom Section: Aligned Message/Silence + Slide-to-Answer + End Call / Voicemail / Pick Up
+                    // iOS Bottom Section: Aligned Message/Silence + Slide-to-Answer + Full-Width Decline Capsule
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
@@ -300,7 +302,7 @@ fun IncomingCallScreen(
                             )
                         }
 
-                        // iOS Slide-to-Answer bar
+                        // iOS Slide-to-Answer bar (exclusive pickup action)
                         IphoneSlideToAnswerBar(
                             onSlideComplete = {
                                 viewModel.acceptCall()
@@ -310,52 +312,30 @@ fun IncomingCallScreen(
 
                         Spacer(modifier = Modifier.height(18.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Button(
+                            onClick = {
+                                viewModel.declineCall()
+                                onDeclineCall()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonDecline),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(62.dp)
+                                .testTag("decline_call_btn")
                         ) {
-                            CallActionButton(
-                                icon = Icons.Default.CallEnd,
-                                label = stringResource(R.string.call_action_end_call),
-                                onClick = {
-                                    viewModel.declineCall()
-                                    onDeclineCall()
-                                },
-                                containerColor = CrimsonDecline,
-                                contentColor = Color.White,
-                                size = 64.dp,
-                                iconSize = 28.dp,
-                                modifier = Modifier.weight(1f),
-                                testTagOverride = "decline_call_btn"
+                            Icon(
+                                imageVector = Icons.Default.CallEnd,
+                                contentDescription = stringResource(R.string.incoming_decline),
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
                             )
-                            CallActionButton(
-                                icon = Icons.Default.Voicemail,
-                                label = stringResource(R.string.incoming_voicemail),
-                                onClick = {
-                                    viewModel.startVoicemailScreening()
-                                    onVoicemailCall()
-                                },
-                                containerColor = Color(0xFF7C3AED),
-                                contentColor = Color.White,
-                                size = 64.dp,
-                                iconSize = 28.dp,
-                                modifier = Modifier.weight(1f),
-                                testTagOverride = "voicemail_call_btn"
-                            )
-                            CallActionButton(
-                                icon = Icons.Default.Call,
-                                label = stringResource(R.string.incoming_pick_up),
-                                onClick = {
-                                    viewModel.acceptCall()
-                                    onAcceptCall()
-                                },
-                                containerColor = EmeraldAccept,
-                                contentColor = Color.White,
-                                size = 64.dp,
-                                iconSize = 28.dp,
-                                modifier = Modifier.weight(1f),
-                                testTagOverride = "accept_call_btn"
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.incoming_decline),
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -410,10 +390,6 @@ fun IncomingCallScreen(
                         onDecline = {
                             viewModel.declineCall()
                             onDeclineCall()
-                        },
-                        onVoicemail = {
-                            viewModel.startVoicemailScreening()
-                            onVoicemailCall()
                         },
                         onAccept = {
                             viewModel.acceptCall()
@@ -551,26 +527,7 @@ fun IncomingCallScreen(
                             }
                         }
 
-                        // Pixel Pill End Call, Voicemail & Pick Up Buttons
-                        Button(
-                            onClick = {
-                                viewModel.startVoicemailScreening()
-                                onVoicemailCall()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
-                            shape = RoundedCornerShape(28.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("voicemail_call_btn")
-                        ) {
-                            Icon(Icons.Default.Voicemail, contentDescription = "Voicemail", tint = Color.White)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Voicemail • Lyra Screener", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
+                        // Pixel Pill End Call & Pick Up Buttons
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -899,7 +856,6 @@ private fun StandardIncomingActions(
     onToggleSilence: () -> Unit,
     onOpenMessages: () -> Unit,
     onDecline: () -> Unit,
-    onVoicemail: () -> Unit,
     onAccept: () -> Unit
 ) {
     val themeColors = LyraTheme.colors
@@ -953,17 +909,6 @@ private fun StandardIncomingActions(
                 testTagOverride = "decline_call_btn"
             )
             CallActionButton(
-                icon = Icons.Default.Voicemail,
-                label = stringResource(R.string.incoming_voicemail),
-                onClick = onVoicemail,
-                containerColor = Color(0xFF7C3AED),
-                contentColor = Color.White,
-                size = 66.dp,
-                iconSize = 30.dp,
-                modifier = Modifier.weight(1f),
-                testTagOverride = "voicemail_call_btn"
-            )
-            CallActionButton(
                 icon = Icons.Default.Call,
                 label = stringResource(R.string.incoming_pick_up),
                 onClick = onAccept,
@@ -983,6 +928,18 @@ private fun IphoneSlideToAnswerBar(
     onSlideComplete: () -> Unit
 ) {
     val thumbSize = 54.dp
+    val trackPadding = 5.dp
+    val pulseTransition = rememberInfiniteTransition(label = "iphone_slide_phone_pulse")
+    val phonePulseScale by pulseTransition.animateFloat(
+        initialValue = 0.86f,
+        targetValue = 1.14f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "iphone_slide_phone_scale"
+    )
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -990,20 +947,40 @@ private fun IphoneSlideToAnswerBar(
             .clip(RoundedCornerShape(32.dp))
             .background(Color.White.copy(alpha = 0.14f))
             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(32.dp))
-            .padding(5.dp),
+            .testTag("iphone_slide_to_answer_bar")
+            .padding(trackPadding),
         contentAlignment = Alignment.CenterStart
     ) {
         val density = LocalDensity.current
-        val maxOffsetPx = with(density) { (maxWidth - thumbSize - 10.dp).toPx().coerceAtLeast(1f) }
+        val thumbSizePx = with(density) { thumbSize.toPx() }
+        val maxOffsetPx = with(density) { (maxWidth - thumbSize).toPx().coerceAtLeast(1f) }
         var dragOffset by remember { mutableFloatStateOf(0f) }
+        var isCompleted by remember { mutableStateOf(false) }
 
-        Text(
-            text = "slide to answer",
-            color = Color.White.copy(alpha = 0.75f),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.align(Alignment.Center)
-        )
+        val slideProgress = (dragOffset / maxOffsetPx).coerceIn(0f, 1f)
+        val labelAlpha = (1f - slideProgress * 1.15f).coerceIn(0f, 1f)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    val maskLeftPx = (dragOffset + thumbSizePx * 0.52f).coerceIn(0f, size.width)
+                    if (maskLeftPx < size.width) {
+                        clipRect(left = maskLeftPx, top = 0f, right = size.width, bottom = size.height) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "slide to answer",
+                color = Color.White.copy(alpha = 0.78f * labelAlpha),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.testTag("iphone_slide_label")
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -1011,15 +988,25 @@ private fun IphoneSlideToAnswerBar(
                 .size(thumbSize)
                 .clip(CircleShape)
                 .background(EmeraldAccept)
+                .testTag("iphone_slide_thumb")
                 .pointerInput(maxOffsetPx) {
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { _, dragAmount ->
-                            dragOffset = (dragOffset + dragAmount).coerceIn(0f, maxOffsetPx)
+                            if (!isCompleted) {
+                                dragOffset = (dragOffset + dragAmount).coerceIn(0f, maxOffsetPx)
+                            }
+                        },
+                        onDragCancel = {
+                            if (!isCompleted) {
+                                dragOffset = 0f
+                            }
                         },
                         onDragEnd = {
-                            if (dragOffset >= maxOffsetPx * 0.75f) {
+                            if (!isCompleted && dragOffset >= maxOffsetPx * 0.72f) {
+                                isCompleted = true
+                                dragOffset = maxOffsetPx
                                 onSlideComplete()
-                            } else {
+                            } else if (!isCompleted) {
                                 dragOffset = 0f
                             }
                         }
@@ -1028,10 +1015,13 @@ private fun IphoneSlideToAnswerBar(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = Icons.Default.Call,
                 contentDescription = "Slide to Answer",
                 tint = Color.White,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier
+                    .size(28.dp)
+                    .scale(phonePulseScale)
+                    .testTag("iphone_slide_phone_icon")
             )
         }
     }

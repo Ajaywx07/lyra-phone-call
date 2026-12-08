@@ -108,6 +108,7 @@ class LyraPreferences(private val context: Context) {
         val KEY_KEYPAD_VOICE_ENABLED = booleanPreferencesKey("keypad_voice_announcement_enabled")
         val KEY_VOICE_CHANGER_ENABLED = booleanPreferencesKey("voice_changer_enabled")
         val KEY_HIDE_SAVED_CONTACT_NUMBERS = booleanPreferencesKey("hide_saved_contact_numbers")
+        val KEY_VOICEMAIL_ENABLED = booleanPreferencesKey("voicemail_enabled")
 
         @Volatile
         private var cachedIncomingSnapshot: IncomingCallSettingsSnapshot? = null
@@ -241,6 +242,10 @@ class LyraPreferences(private val context: Context) {
 
     val isCallVibrationEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[KEY_CALL_VIBRATION_ENABLED] ?: true
+    }
+
+    val isVoicemailEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[KEY_VOICEMAIL_ENABLED] ?: true
     }
 
     val ringtoneUri: Flow<String> = context.dataStore.data.map { preferences ->
@@ -712,6 +717,12 @@ class LyraPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[KEY_HIDE_SAVED_CONTACT_NUMBERS] = enabled
             snapshotFromPreferences(prefs)
+        }
+    }
+
+    suspend fun setVoicemailEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_VOICEMAIL_ENABLED] = enabled
         }
     }
 }

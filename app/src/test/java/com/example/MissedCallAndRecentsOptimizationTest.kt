@@ -316,10 +316,10 @@ class MissedCallAndRecentsOptimizationTest {
         composeTestRule.onNodeWithText("Missed • Missed").assertDoesNotExist()
         composeTestRule.onNodeWithTag("recent_status_r_rejected", useUnmergedTree = true).assertTextContains("Rejected")
         composeTestRule.onNodeWithText("Rejected • Rejected").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("recent_status_r_answered", useUnmergedTree = true).assertTextContains("Incoming • 2m 05s")
+        composeTestRule.onNodeWithTag("recent_status_r_answered", useUnmergedTree = true).assertTextContains("Incoming")
+        composeTestRule.onNodeWithText("Incoming • 2m 05s").assertDoesNotExist()
 
-        composeTestRule.onNodeWithTag("recent_sim_badge_r_missed", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("recent_sim_badge_r_missed", useUnmergedTree = true).assertTextContains("SIM 2")
+        composeTestRule.onNodeWithTag("recent_sim_badge_r_missed", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithTag("nav_recents_unread_badge", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("nav_recents_unread_badge", useUnmergedTree = true).assertTextContains("8")
     }

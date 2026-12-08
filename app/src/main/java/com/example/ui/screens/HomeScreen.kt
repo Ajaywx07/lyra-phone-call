@@ -107,6 +107,7 @@ fun HomeScreen(
     val dashboardMediaCrop by viewModel.dashboardMediaCrop.collectAsStateWithLifecycle()
     val unreadMissedCount by viewModel.unreadMissedCallCount.collectAsStateWithLifecycle()
     val monthlyStatsAutoResetEnabled by viewModel.monthlyStatsAutoResetEnabled.collectAsStateWithLifecycle()
+    val isVoicemailEnabled by viewModel.isVoicemailEnabled.collectAsStateWithLifecycle()
 
     val colors = LyraTheme.colors
     var pendingPickedMediaUri by remember { mutableStateOf<Uri?>(null) }
@@ -442,8 +443,12 @@ fun HomeScreen(
                             }
 
                             CapsuleStatusChip(
-                                text = stringResource(R.string.home_voicemail_chip),
-                                color = colors.primary
+                                text = if (isVoicemailEnabled) {
+                                    stringResource(R.string.home_voicemail_chip)
+                                } else {
+                                    stringResource(R.string.home_status_paused)
+                                },
+                                color = if (isVoicemailEnabled) colors.primary else colors.textMuted
                             )
                         }
                     }

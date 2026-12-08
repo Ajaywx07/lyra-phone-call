@@ -245,4 +245,8 @@
     <string name="call_waiting_hold_answer">Hold &amp; Answer</string>
     <string name="call_waiting_end_answer">End &amp; Answer</string>
     <string name="call_waiting_decline">Decline</string>
+
+    <!-- Voicemail Settings Toggle -->
+    <string name="settings_voicemail_enabled_title">Lyra AI Voicemail</string>
+    <string name="settings_voicemail_enabled_subtitle">Enable AI voicemail screening &amp; inbox (managed from Settings &amp; AI Engine)</string>
 </resources>

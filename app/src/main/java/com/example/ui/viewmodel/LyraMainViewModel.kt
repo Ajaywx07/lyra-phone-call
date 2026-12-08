@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -12,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.CallLog
 import android.telecom.TelecomManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -324,8 +326,20 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
     private var voicemailJob: Job? = null
     private var secondaryDialConnectJob: Job? = null
     private var loadDataJob: Job? = null
+    private var realtimeRefreshJob: Job? = null
+    private var callLogObserverRegistered = false
     @Volatile
     private var lastLoadedAtMs: Long = 0L
+
+    private val callLogContentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            onChange(selfChange, null)
+        }
+
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            refreshCallLogRealtime(includeFollowUpCheck = false)
+        }
+    }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val audioDeviceCallback = object : AudioDeviceCallback() {
@@ -643,6 +657,9 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
     val isCallVibrationEnabled: StateFlow<Boolean> = preferences.isCallVibrationEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    val isVoicemailEnabled: StateFlow<Boolean> = preferences.isVoicemailEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
     val ringtoneUri: StateFlow<String> = preferences.ringtoneUri
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
@@ -838,11 +855,24 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
                 checkAndRenewMonthlyCycleIfNeeded()
             }
         }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                CallLog.Calls.CONTENT_URI,
+                true,
+                callLogContentObserver
+            )
+            callLogObserverRegistered = true
+        }
         viewModelScope.launch {
+            var previousState = CallStateManager.callState.value
             CallStateManager.callState.collect { state ->
                 if (state == CallStateEnum.IDLE || state == CallStateEnum.DISCONNECTED) {
                     voiceChangerEngine.stopSession(resetMode = true)
+                    if (previousState != CallStateEnum.IDLE && previousState != CallStateEnum.DISCONNECTED) {
+                        refreshCallLogRealtime(includeFollowUpCheck = true)
+                    }
                 }
+                previousState = state
             }
         }
     }
@@ -954,6 +984,30 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
             _callLog.value = callLogRepository.getCallLog(preloadedContacts = loadedContacts)
             lastLoadedAtMs = android.os.SystemClock.elapsedRealtime()
         }
+    }
+
+    fun refreshCallLogRealtime(includeFollowUpCheck: Boolean = false) {
+        realtimeRefreshJob?.cancel()
+        realtimeRefreshJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(180L)
+            refreshCallLogSnapshot()
+            if (includeFollowUpCheck) {
+                kotlinx.coroutines.delay(650L)
+                refreshCallLogSnapshot()
+            }
+        }
+    }
+
+    private suspend fun refreshCallLogSnapshot() {
+        runCatching { checkAndRenewMonthlyCycleIfNeeded() }
+        val loadedContacts = if (_contacts.value.isEmpty()) {
+            contactsRepository.getContacts().also { _contacts.value = it }
+        } else {
+            _contacts.value
+        }
+        val latestLogs = callLogRepository.getCallLog(preloadedContacts = loadedContacts)
+        _callLog.value = latestLogs
+        lastLoadedAtMs = android.os.SystemClock.elapsedRealtime()
     }
 
     fun refreshIfStale(minIntervalMs: Long = 8_000L) {
@@ -1480,6 +1534,12 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
         }
         if (!enabled) {
             voiceChangerEngine.stopSession(resetMode = true)
+        }
+    }
+
+    fun setVoicemailEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setVoicemailEnabled(enabled)
         }
     }
 
@@ -2121,6 +2181,11 @@ class LyraMainViewModel(application: Application) : AndroidViewModel(application
         super.onCleared()
         voicemailJob?.cancel()
         secondaryDialConnectJob?.cancel()
+        realtimeRefreshJob?.cancel()
+        if (callLogObserverRegistered) {
+            runCatching { context.contentResolver.unregisterContentObserver(callLogContentObserver) }
+            callLogObserverRegistered = false
+        }
         runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
         voicemailRecorder.cancelRecording()
         voicemailEngine.release()

@@ -68,20 +68,32 @@ class LyraCallService : Service() {
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val snap = currentSnapshot()
-            if (snap.state == CallStateEnum.RINGING && intent.action == Intent.ACTION_SCREEN_OFF) {
-                hideTopBannerOverlay()
-                serviceScope.launch {
-                    val settings = runCatching { preferences.getIncomingCallSettingsSnapshot() }.getOrNull()
-                    val incomingEnabled = settings?.isIncomingScreenEnabled ?: true
-                    val bgEnabled = settings?.isBackgroundCallingEnabled ?: true
-                    if (incomingEnabled && (bgEnabled || snap.isAppInForeground) && !snap.isFullScreenUiVisible) {
-                        NotificationHelper.launchCallActivity(applicationContext, "ACTION_INCOMING_CALL")
+            if (snap.state == CallStateEnum.RINGING) {
+                val isScreenEventNeedingLockScreenRecovery =
+                    intent.action == Intent.ACTION_SCREEN_OFF ||
+                        (intent.action == Intent.ACTION_SCREEN_ON &&
+                            NotificationHelper.isDeviceLockedOrScreenOff(applicationContext))
+
+                if (isScreenEventNeedingLockScreenRecovery) {
+                    hideTopBannerOverlay()
+                    serviceScope.launch {
+                        val settings = runCatching { preferences.getIncomingCallSettingsSnapshot() }.getOrNull()
+                        val incomingEnabled = settings?.isIncomingScreenEnabled ?: true
+                        val bgEnabled = settings?.isBackgroundCallingEnabled ?: true
+                        val latest = currentSnapshot()
+                        if (latest.state == CallStateEnum.RINGING &&
+                            incomingEnabled &&
+                            (bgEnabled || latest.isAppInForeground) &&
+                            !latest.isFullScreenUiVisible
+                        ) {
+                            NotificationHelper.launchCallActivity(applicationContext, "ACTION_INCOMING_CALL")
+                        }
+                        publishForSnapshot(currentSnapshot())
                     }
-                    publishForSnapshot(currentSnapshot())
-                }
-            } else if (snap.state == CallStateEnum.RINGING) {
-                serviceScope.launch {
-                    publishForSnapshot(currentSnapshot())
+                } else {
+                    serviceScope.launch {
+                        publishForSnapshot(currentSnapshot())
+                    }
                 }
             }
         }
@@ -371,7 +383,8 @@ class LyraCallService : Service() {
             }
 
             val useFullScreenIntent =
-                presentationMode == IncomingCallPresentationMode.FULL_SCREEN_LOCKED &&
+                (presentationMode == IncomingCallPresentationMode.FULL_SCREEN_LOCKED ||
+                    (isLockedOrOff && incomingScreenEnabled)) &&
                     fullscreenEnabled
 
             val hasCustomComposeBanner = presentationMode == IncomingCallPresentationMode.TOP_BANNER_UNLOCKED &&
